@@ -30,7 +30,7 @@ services:
     profiles: [disabled]
     container_name: lucky
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/gdy666/lucky:v2
+    image: docker.1ms.run/gdy666/lucky
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
 
 # gately(16680)
@@ -104,7 +104,7 @@ services:
     restart: unless-stopped
     container_name: aptlinux
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/library/debian:12
+    image: docker.1ms.run/library/debian
     entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || (apt-get update && apt-get install -y curl));bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.tencent.com --protocol http --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]
 
 # yum-linux
@@ -114,5 +114,5 @@ services:
     restart: unless-stopped
     container_name: yumlinux
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/library/rockylinux:9
+    image: docker.1ms.run/library/rockylinux
     entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || yum install -y curl);bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.tencent.com --protocol http --install-epel true --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]
