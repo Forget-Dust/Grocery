@@ -9,7 +9,7 @@ services:
     restart: always
     network_mode: host
     container_name: watchtower
-    image: docker.1ms.run/nickfedor/watchtower:latest
+    image: docker.1ms.run/nickfedor/watchtower
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
     environment: {TZ: Asia/Shanghai,WATCHTOWER_CLEANUP: "true",WATCHTOWER_SCHEDULE: "0 0 6 * * *"}
 
@@ -20,7 +20,7 @@ services:
     network_mode: host
     container_name: openlist
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/openlistteam/openlist:latest-aio
+    image: docker.1ms.run/openlistteam/openlist
     volumes: ["./data:/overlay","./data/openlist:/opt/openlist/data"]
 
 # lucky(16601)
@@ -30,7 +30,7 @@ services:
     profiles: [disabled]
     container_name: lucky
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/gdy666/lucky:latest
+    image: docker.1ms.run/gdy666/lucky:v2
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
 
 # gately(16680)
@@ -41,7 +41,7 @@ services:
     profiles: [disabled]
     container_name: gately
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/vanjayak/gately:latest
+    image: docker.1ms.run/vanjayak/gately
     volumes: ["./data/gately:/etc/gately","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 1panel(8000)
@@ -50,7 +50,7 @@ services:
     network_mode: host
     profiles: [disabled]
     container_name: 1panel
-    image: docker.1ms.run/moelin/1panel:latest
+    image: docker.1ms.run/moelin/1panel
     environment: {TZ: Asia/Shanghai,BASE_DIR: /opt,ENTRANCE: 1panel,PORT: "8000"}
     volumes: ["./data/1panel:/opt/1panel","/var/run/docker.sock:/var/run/docker.sock"]
 
@@ -62,7 +62,7 @@ services:
     networks: [diy_bridge]
     restart: unless-stopped
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/twh808/unicom-login:latest
+    image: docker.1ms.run/twh808/unicom-login
 
 # 青龙面板(8011)
   qinglong:
@@ -73,7 +73,7 @@ services:
     container_name: qinglong
     environment: {TZ: Asia/Shanghai}
     volumes: ["./data/qinglong:/ql/data"]
-    image: docker.1ms.run/whyour/qinglong:latest
+    image: docker.1ms.run/whyour/qinglong
 
 # 呆呆面板(8012)
   ddpanel:
@@ -84,7 +84,7 @@ services:
     restart: unless-stopped
     environment: {TZ: Asia/Shanghai}
     volumes: ["./data/dumb-panel:/app/dumb-panel"]
-    image: docker.1ms.run/linzixuanzz/daidai-panel:latest
+    image: docker.1ms.run/linzixuanzz/daidai-panel
 
 # adguardhome(8013)
   adguardhome:
@@ -93,7 +93,7 @@ services:
     restart: unless-stopped
     container_name: adguardhome
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/adguard/adguardhome:latest
+    image: docker.1ms.run/adguard/adguardhome
     ports: ["8013:3000","153:53/tcp","153:53/udp","853:853/tcp","853:853/udp"]
     volumes: ["./data/adguard/data:/opt/adguardhome/work/data","./data/adguard/conf:/opt/adguardhome/conf"]
 
