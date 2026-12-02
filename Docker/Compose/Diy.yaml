@@ -83,7 +83,7 @@ services:
     container_name: ddpanel
     restart: unless-stopped
     environment: {TZ: Asia/Shanghai}
-    volumes: ["./data/dumb-panel:/app/dumb-panel"]
+    volumes: ["./data/Dumb-Panel:/app/Dumb-Panel"]
     image: docker.1ms.run/linzixuanzz/daidai-panel
 
 # adguardhome(8013)
