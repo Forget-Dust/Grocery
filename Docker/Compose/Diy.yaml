@@ -7,7 +7,7 @@ services:
 # watchtower
   watchtower:
     restart: always
-    network_mode: host
+    networks: [diy_bridge]
     container_name: watchtower
     image: docker.1ms.run/nickfedor/watchtower
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
@@ -17,7 +17,8 @@ services:
   openlist:
     user: "0:0"
     restart: always
-    network_mode: host
+    ports: ["5244:5244"]
+    networks: [diy_bridge]
     container_name: openlist
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/openlistteam/openlist
@@ -26,9 +27,9 @@ services:
 # lucky(16601)
   lucky:
     restart: always
-    network_mode: host
-    profiles: [disabled]
     container_name: lucky
+    ports: ["16601:16601"]
+    networks: [diy_bridge]
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/gdy666/lucky
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
@@ -36,9 +37,10 @@ services:
 # gately(16680)
   gately:
     restart: always
-    network_mode: host
     cap_add: [NET_ADMIN]
     profiles: [disabled]
+    ports: ["16680:16680"]
+    networks: [diy_bridge]
     container_name: gately
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/vanjayak/gately
@@ -47,8 +49,9 @@ services:
 # 1panel(8000)
   1panel:
     restart: always
-    network_mode: host
     profiles: [disabled]
+    ports: ["80000:8000"]
+    networks: [diy_bridge]
     container_name: 1panel
     image: docker.1ms.run/moelin/1panel
     environment: {TZ: Asia/Shanghai,BASE_DIR: /opt,ENTRANCE: 1panel,PORT: "8000"}
