@@ -51,7 +51,7 @@ services:
   1panel:
     restart: always
     profiles: [disabled]
-    ports: ["80000:8000"]
+    ports: ["8000:8000"]
     networks: [diy_bridge]
     container_name: 1panel
     image: docker.1ms.run/moelin/1panel
