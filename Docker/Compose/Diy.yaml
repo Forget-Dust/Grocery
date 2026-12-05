@@ -27,6 +27,7 @@ services:
 # lucky(16601)
   lucky:
     restart: always
+    profiles: [disabled]
     container_name: lucky
     ports: ["16601:16601"]
     networks: [diy_bridge]
