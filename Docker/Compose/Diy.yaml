@@ -98,7 +98,7 @@ services:
     container_name: adguardhome
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/adguard/adguardhome
-    ports: ["8013:3000","153:53/tcp","153:53/udp","853:853/tcp","853:853/udp"]
+    ports: ["8013:3000","53:53/tcp","53:53/udp","853:853/tcp","853:853/udp"]
     volumes: ["./data/adguard/data:/opt/adguardhome/work/data","./data/adguard/conf:/opt/adguardhome/conf"]
 
 # apt-linux
