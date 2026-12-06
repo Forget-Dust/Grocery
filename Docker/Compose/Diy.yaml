@@ -2,6 +2,7 @@ networks:
   diy_bridge:
     driver: bridge
     name: diy_bridge
+    enable_ipv6: true
 
 services:
 # watchtower
@@ -33,6 +34,7 @@ services:
     networks: [diy_bridge]
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/gdy666/lucky
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
 
 # gately(16680)
@@ -45,6 +47,7 @@ services:
     container_name: gately
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/vanjayak/gately
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/gately:/etc/gately","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 1panel(8000)
@@ -99,6 +102,7 @@ services:
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/adguard/adguardhome
     ports: ["8013:3000","53:53/tcp","53:53/udp","853:853/tcp","853:853/udp"]
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/adguard/data:/opt/adguardhome/work/data","./data/adguard/conf:/opt/adguardhome/conf"]
 
 # apt-linux
