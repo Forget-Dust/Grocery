@@ -1,0 +1,7 @@
+!Title: Forget_Dust Ads Rule
+!--------------------------------------
+!Total lines: 0
+!Version: 0.0.0
+!Update time: 2026-12-10 00:00:00 UTC+8
+!Update content: 新增私人规则订阅
+!Homepage: https://github.com/Forget-Dust/Grocery
