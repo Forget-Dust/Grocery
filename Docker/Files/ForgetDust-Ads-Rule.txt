@@ -5,3 +5,53 @@
 !Update time: 2026-12-10 00:00:00 UTC+8
 !Update content: 新增私人规则订阅
 !Homepage: https://github.com/Forget-Dust/Grocery
+
+! ============================================================
+! 手机厂商 OTA / 系统更新 DNS 拦截规则（AdGuard Home）
+! ============================================================
+! ---------- 小米 / Redmi / POCO（HyperOS / MIUI）----------
+||update.miui.com^
+||update.intl.miui.com^
+||update.mistat.xiaomi.com^
+! ---------- 华为 / 荣耀（EMUI / MagicOS / HarmonyOS）----------
+||query.hicloud.com^
+||update.hicloud.com^
+||configserver.platform.hicloud.com^
+! ---------- OPPO / 一加 / realme（ColorOS / realme UI）----------
+||update.oppo.com^
+||ifota.coloros.com^
+||ifota-eu.coloros.com^
+||ifota-in.coloros.com^
+
+! ---------- vivo / iQOO（OriginOS）----------
+||otafsl.vivo.com.cn^
+||upgrade.vivo.com.cn^
+
+! ---------- 三星（One UI）----------
+||upd.samsung.com^
+
+! ---------- Google / Pixel / 原生 Android ----------
+||ota.googlezip.net^
+||ota-cache1.googlezip.net^
+||ota-cache2.googlezip.net^
+
+! ---------- 魅族（Flyme）----------
+||download.meizu.com^
+
+! ---------- 白名单例外（出现误杀时取消注释）----------
+! @@||api.io.mi.com^
+! @@||device.io.mi.com^
+! @@||account.xiaomi.com^
+! @@||global.market.xiaomi.com^
+! @@||find.api.micloud.xiaomi.net^
+! @@||us.find.api.micloud.xiaomi.net^
+
+! ---------- 推荐长期订阅（DNS 黑名单 → 添加自定义列表）----------
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.xiaomi.txt
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.oppo-realme.txt
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.vivo.txt
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.huawei.txt
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.samsung.txt
+! https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/native.apple.txt
+! https://raw.githubusercontent.com/miaoermua/AdguardFilter/main/rule.txt
+! https://github.com/LQ2002/Blacklists/blob/main/Apple_Update.txt
