@@ -30,10 +30,10 @@ services:
     restart: always
     profiles: [disabled]
     container_name: lucky
-    ports: ["16601:16601"]
     networks: [diy_bridge]
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/gdy666/lucky
+    ports: ["16601:16601","10000:10000"]
     sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
 
