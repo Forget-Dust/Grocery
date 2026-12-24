@@ -1,0 +1,19 @@
+{
+    "luci-app-lucky": {
+        "description": "Grant UCI access for luci-app-lucky",
+        "read": {
+            "uci": [ "lucky" ],
+            "file": {
+                "/etc/init.d/lucky": [ "exec" ],
+                "/usr/bin/lucky": [ "exec" ],
+                "/bin/pidof": [ "exec" ]
+            },
+            "ubus": {
+                "luci.lucky": [ "*" ]
+            }
+        },
+        "write": {
+            "uci": [ "lucky" ]
+        }
+    }
+}

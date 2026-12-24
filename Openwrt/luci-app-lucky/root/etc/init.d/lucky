@@ -1,0 +1,78 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=15
+USE_PROCD=1
+
+CONF=lucky
+PROG=/usr/bin/lucky
+CONFDIR=/etc/lucky
+
+LOG(){
+	echo "$1"
+	logger -t lucky -p warn "$1"
+}
+
+apply_v3() {
+	$PROG -rSetHttpAdminPort "$1" -cd $CONFDIR
+	if [ -n "$2" ]; then
+		$PROG -rSetSafeURL "$2" -cd $CONFDIR
+	else
+		$PROG -rCancelSafeURL -cd $CONFDIR
+	fi
+	$PROG -rSetAllowInternetaccess "$3" -cd $CONFDIR
+}
+
+sync_offline() {
+	$PROG -setconf -key AdminWebListenPort -value $1 -cd $CONFDIR
+	$PROG -setconf -key SafeURL -value "$2" -cd $CONFDIR
+}
+
+verify_conf() {
+	local info want got
+	info=$($PROG -baseConfInfo -cd $CONFDIR 2>/dev/null)
+	want=$(printf '%s' "$1" | sed 's|^/*||')
+	got=$(printf '%s' "$info" |
+		sed -n 's/.*"SafeURL"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
+		sed 's|^/*||')
+	[ "x$want" = "x$got" ] || LOG "SafeURL sync mismatch: UCI='$1' lucky='$got'"
+}
+
+start_service() {
+	local enabled port safeurl delay uptime wan use_v3=0
+
+	enabled=$(uci -q get $CONF.$CONF.enabled ) || enabled="0"
+	port=$(uci -q get $CONF.$CONF.port ) || port="16601"
+	safeurl=$(uci -q get $CONF.$CONF.safe ) || safeurl=""
+	delay=$(uci -q get $CONF.$CONF.delay ) || delay="5"
+	wan=$(uci -q get $CONF.$CONF.allowwan ) || wan=""
+	case "x$wan" in x1) wan="true" ;; x0) wan="false" ;; *) wan="" ;; esac
+
+	[ "x$enabled" = "x1" ] || return 1
+	read uptime < /proc/uptime
+	[ "${uptime%%.*}" -lt 120 ] && sleep $delay
+
+	pgrep -f "$PROG" >/dev/null && [ -n "$wan" ] && use_v3=1
+
+	[ "$use_v3" = 1 ] && apply_v3 "$port" "$safeurl" "$wan"
+	pgrep -f "$PROG" | xargs kill -9 >/dev/null 2>&1
+	if [ "$use_v3" = 0 ]; then
+		sync_offline "$port" "$safeurl"
+		verify_conf "$safeurl"
+	fi
+
+	procd_open_instance
+	procd_set_param command $PROG
+	procd_append_param command -cd $CONFDIR
+	procd_set_param stderr 1
+	procd_close_instance
+	LOG "lucky is start."
+}
+
+stop_service() {
+	pgrep -f "$PROG" | xargs kill -9 >/dev/null 2>&1
+	LOG "lucky is stop."
+}
+
+service_triggers() {
+	procd_add_reload_trigger lucky
+}

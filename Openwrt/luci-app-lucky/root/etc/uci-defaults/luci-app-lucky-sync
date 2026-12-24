@@ -1,0 +1,5 @@
+#!/bin/sh
+
+[ -x /etc/init.d/lucky ] && /etc/init.d/lucky restart >/dev/null 2>&1
+
+exit 0

@@ -1,0 +1,100 @@
+name: Build MacOS Images
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Build content: full installer, recovery ISO, or both."
+        required: true
+        default: 'Installer'
+        type: choice
+        options:
+          - 'Installer'
+          - 'Recovery'
+          - 'Both'
+      macos_version:
+        description: "macOS version or codename."
+        required: true
+        default: 'Tahoe'
+        type: choice
+        options:
+          - 'Tahoe'
+          - 'Sequoia'
+          - 'Sonoma'
+          - 'Ventura'
+          - 'Monterey'
+          - 'Big Sur'
+      image_format:
+        description: "Installer only: iso for VMs, dmg for USB."
+        required: true
+        default: 'iso'
+        type: choice
+        options:
+          - 'iso'
+          - 'dmg'
+      exact_version:
+        description: "Installer only: exact version, e.g. 26.6.2. Empty = latest."
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  build-installer:
+    if: ${{ inputs.build_type == 'Installer' || inputs.build_type == 'Both' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v6
+      - name: Free disk space
+        run: |
+          sudo rm -rf /Applications/Xcode*.app ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator/Volumes ~/Library/Developer/Xcode/DerivedData 2>/dev/null || true
+          df -h .
+      - name: Create macOS image
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version }}
+          IMAGE_FORMAT: ${{ inputs.image_format }}
+          EXACT_VERSION: ${{ inputs.exact_version }}
+        run: bash .github/bin/Mkmaciso "$MACOS_VERSION" "$IMAGE_FORMAT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macOS-Installer
+          path: |
+            *.iso
+            *.dmg.img
+          compression-level: 0
+          retention-days: 15
+          archive: false
+
+  build-recovery:
+    if: ${{ inputs.build_type == 'Recovery' || inputs.build_type == 'Both' }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build Recovery ISO
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version }}
+        run: |
+          curl --retry 3 --max-time 10 --connect-timeout 3 -OL \
+            "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/master/Utilities/macrecovery/macrecovery.py"
+          case "$MACOS_VERSION" in
+            "Big Sur")     INFO="Mac-2BD1B31983FE1663:00000000000000000:Big_Sur" ;;
+            "Monterey")    INFO="Mac-E43C1C25D4880AD6:00000000000000000:Monterey" ;;
+            "Ventura")     INFO="Mac-B4831CEBD52A0C4C:00000000000000000:Ventura" ;;
+            "Sonoma")      INFO="Mac-827FAC58A8FDFA22:00000000000000000:Sonoma" ;;
+            "Sequoia")     INFO="Mac-7BA5B2D9E42DDD94:00000000000000000:Sequoia" ;;
+            "Tahoe")       INFO="Mac-CFF7D910A743CAAF:00000000000000000:Tahoe" ;;
+          esac
+          IFS=':' read -r BOARD_ID MODEL VERSION_NAME <<< "$INFO"
+          script -q /dev/null python3 macrecovery.py -b "$BOARD_ID" -m "$MODEL" -os latest download
+          ISO_FILE="macOS_${VERSION_NAME}_Recovery.iso"
+          sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
+            -o "$ISO_FILE" com.apple.recovery.boot/BaseSystem.dmg
+          zip -j "${ISO_FILE}.zip" "$ISO_FILE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macOS-Recovery
+          path: '*.zip'
+          compression-level: 0
+          retention-days: 15
+          archive: false

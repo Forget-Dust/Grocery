@@ -1,0 +1,113 @@
+networks:
+  diy_bridge:
+    driver: bridge
+    name: diy_bridge
+    enable_ipv6: true
+
+services:
+# watchtower
+  watchtower:
+    restart: always
+    networks: [diy_bridge]
+    container_name: watchtower
+    image: docker.1ms.run/nickfedor/watchtower
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    environment: {TZ: Asia/Shanghai,WATCHTOWER_CLEANUP: "true",WATCHTOWER_SCHEDULE: "0 0 6 * * *"}
+
+# openlist(5244)
+  openlist:
+    user: "0:0"
+    restart: always
+    ports: ["5244:5244"]
+    networks: [diy_bridge]
+    container_name: openlist
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/openlistteam/openlist
+    volumes: ["./data:/overlay","./data/openlist:/opt/openlist/data"]
+
+# lucky(16601)
+  lucky:
+    restart: always
+    profiles: [disabled]
+    container_name: lucky
+    networks: [diy_bridge]
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/gdy666/lucky
+    ports: ["16601:16601","10000:10000"]
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
+    volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
+
+# 1panel(8000)
+  1panel:
+    restart: always
+    profiles: [disabled]
+    ports: ["8000:8000"]
+    networks: [diy_bridge]
+    container_name: 1panel
+    image: docker.1ms.run/moelin/1panel
+    environment: {TZ: Asia/Shanghai,BASE_DIR: /opt,ENTRANCE: 1panel,PORT: "8000"}
+    volumes: ["./data/1panel:/opt/1panel","/var/run/docker.sock:/var/run/docker.sock"]
+
+# 联通token(8010)
+  token:
+    profiles: [disabled]
+    ports: ["8010:5702"]
+    container_name: token
+    networks: [diy_bridge]
+    restart: unless-stopped
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/twh808/unicom-login
+
+# 青龙面板(8011)
+  qinglong:
+    profiles: [disabled]
+    ports: ["8011:5700"]
+    networks: [diy_bridge]
+    restart: unless-stopped
+    container_name: qinglong
+    environment: {TZ: Asia/Shanghai}
+    volumes: ["./data/qinglong:/ql/data"]
+    image: docker.1ms.run/whyour/qinglong
+
+# 呆呆面板(8012)
+  ddpanel:
+    profiles: [disabled]
+    ports: ["8012:5700"]
+    networks: [diy_bridge]
+    container_name: ddpanel
+    restart: unless-stopped
+    environment: {TZ: Asia/Shanghai}
+    volumes: ["./data/ddpanel:/app/Dumb-Panel"]
+    image: docker.1ms.run/linzixuanzz/daidai-panel
+
+# adguardhome(8013)
+  adguardhome:
+    profiles: [disabled]
+    networks: [diy_bridge]
+    restart: unless-stopped
+    container_name: adguardhome
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/adguard/adguardhome
+    ports: ["8013:3000","53:53/tcp","53:53/udp","853:853/tcp","853:853/udp"]
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
+    volumes: ["./data/adguardhome/data:/opt/adguardhome/work/data","./data/adguardhome/conf:/opt/adguardhome/conf"]
+
+# apt-linux
+  aptlinux:
+    profiles: [disabled]
+    networks: [diy_bridge]
+    restart: unless-stopped
+    container_name: aptlinux
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/library/debian
+    entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || (apt-get update && apt-get install -y curl));bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.tencent.com --protocol http --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]
+
+# yum-linux
+  yumlinux:
+    profiles: [disabled]
+    networks: [diy_bridge]
+    restart: unless-stopped
+    container_name: yumlinux
+    environment: {TZ: Asia/Shanghai}
+    image: docker.1ms.run/library/rockylinux
+    entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || yum install -y curl);bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.tencent.com --protocol http --install-epel true --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]

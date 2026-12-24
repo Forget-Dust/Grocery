@@ -1,0 +1,26 @@
+#!/usr/bin/ucode
+'use strict';
+
+import { access, popen, readfile } from 'fs';
+
+function read(p) { return readfile(p) ?? ''; }
+
+return {
+	'luci.lucky': {
+		get_Info: {
+			call: function() {
+				let info = {};
+				const fd = access('/usr/bin/lucky') ? popen('/usr/bin/lucky -info') : null;
+				if (fd) {
+					const out = fd.read('all');
+					fd.close();
+					if (out && length(out)) {
+						try { info = json(out); } catch (e) { }
+					}
+				}
+				info.Variant = trim(read('/usr/share/lucky/variant'));
+				return { Info: info };
+			}
+		}
+	}
+};

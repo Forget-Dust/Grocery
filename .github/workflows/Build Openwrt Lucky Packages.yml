@@ -1,0 +1,219 @@
+name: Build Openwrt Lucky Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: 'Lucky core variants, comma/semicolon separated (e.g. lucky,lucky_docker,wanji,wanji_docker)'
+        required: true
+        default: lucky_docker
+        type: string
+      version:
+        description: 'Lucky core versions, comma/semicolon separated (e.g. 2.27.2,3.8.1)'
+        required: true
+        default: '2.27.2'
+        type: string
+      arch:
+        description: 'SDK target: x86_64, aarch64_generic, or All (both)'
+        required: true
+        default: 'All'
+        type: choice
+        options:
+          - x86_64
+          - aarch64_generic
+          - All
+      content:
+        description: 'Build content: all (both), luci-app-lucky, or lucky'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - luci-app-lucky
+          - lucky
+      format:
+        description: 'Package format: ipk, apk, or all (both)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - ipk
+          - apk
+          - all
+      publish:
+        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    name: Parse inputs
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.parse.outputs.versions }}
+      variants: ${{ steps.parse.outputs.variants }}
+      archs: ${{ steps.parse.outputs.archs }}
+      content: ${{ steps.parse.outputs.content }}
+      sdks: ${{ steps.parse.outputs.sdks }}
+    steps:
+      - name: Parse inputs
+        id: parse
+        env:
+          RAW_VERSIONS: ${{ inputs.version }}
+          RAW_VARIANTS: ${{ inputs.variant }}
+          RAW_ARCHS: ${{ inputs.arch }}
+          RAW_CONTENT: ${{ inputs.content }}
+          RAW_FORMAT: ${{ inputs.format }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          TARGETS = ['x86_64', 'aarch64_generic']
+          FORMATS = ['ipk', 'apk']
+          SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'SNAPSHOT'}
+
+          def parse(raw, label):
+              items = [x.strip() for x in re.split(r'[,;，；]', raw) if x.strip()]
+              items = list(dict.fromkeys(items))
+              if not items or any(not re.fullmatch(r'[A-Za-z0-9_.-]+', x) for x in items):
+                  raise SystemExit(f'invalid {label}: {items}')
+              return items
+
+          versions = parse(os.environ['RAW_VERSIONS'], 'version')
+          variants = parse(os.environ['RAW_VARIANTS'], 'variant')
+          target = os.environ['RAW_ARCHS'].strip()
+          targets = TARGETS[:] if target.lower() == 'all' else [target]
+          if any(x not in TARGETS for x in targets):
+              raise SystemExit(f'invalid arch: {target}, choose from {TARGETS} or All')
+          content = os.environ['RAW_CONTENT'].strip().lower()
+          if content not in ('all', 'luci-app-lucky', 'lucky'):
+              raise SystemExit(f'invalid content: {content}, choose from all, luci-app-lucky, lucky')
+          fmt = os.environ['RAW_FORMAT'].strip().lower()
+          formats = FORMATS[:] if fmt == 'all' else [fmt]
+          if any(x not in FORMATS for x in formats):
+              raise SystemExit(f'invalid format: {fmt}, choose from {FORMATS} or all')
+          sdks = [SDK_FOR_FORMAT[x] for x in formats]
+          out = {'versions': versions, 'variants': variants, 'archs': targets,
+                 'content': content, 'sdks': sdks}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              for k, v in out.items():
+                  f.write(f'{k}={v if isinstance(v, str) else json.dumps(v)}\n')
+          PY
+
+  build:
+    name: Build V${{ matrix.version }}-${{ matrix.variant }}-${{ matrix.arch }}-${{ matrix.sdk }}
+    needs: setup
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.setup.outputs.versions) }}
+        variant: ${{ fromJSON(needs.setup.outputs.variants) }}
+        arch: ${{ fromJSON(needs.setup.outputs.archs) }}
+        sdk: ${{ fromJSON(needs.setup.outputs.sdks) }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set build variables
+        env:
+          CORE_VERSION: ${{ matrix.version }}
+          CORE_VARIANT: ${{ matrix.variant }}
+        run: |
+          f=Openwrt/luci-app-lucky/Makefile
+          sed -i \
+            -e "s|^LUCKY_VERSION?=.*|LUCKY_VERSION:=$CORE_VERSION|" \
+            -e "s|^LUCKY_VARIANT?=.*|LUCKY_VARIANT:=$CORE_VARIANT|" \
+            "$f"
+          grep -n '^LUCKY_' "$f"
+      - name: Stage package for SDK
+        run: cp -r Openwrt/luci-app-lucky .
+      - name: Build packages
+        uses: sbwml/openwrt-gh-action-sdk@go1.25
+        env:
+          ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
+          FEEDNAME: packages_ci
+          PACKAGES: luci-app-lucky
+
+      - name: Prepare artifacts
+        env:
+          CONTENT: ${{ needs.setup.outputs.content }}
+        run: |
+          pkgver=$(sed -n 's/^PKG_VERSION:=//p' Openwrt/luci-app-lucky/Makefile | tr -d ' \r')
+          pkgrel=$(sed -n 's/^PKG_RELEASE:=//p' Openwrt/luci-app-lucky/Makefile | tr -d ' \r')
+          pv="${pkgver}-r${pkgrel}"
+          vcore="V${{ matrix.version }}"
+          core="${vcore}_${{ matrix.arch }}"
+          seg=''
+          [ "$CONTENT" = 'all' ] || seg="_$CONTENT"
+          echo "ARTIFACT=${vcore}_${{ matrix.variant }}_${{ matrix.arch }}${seg}" >> "$GITHUB_ENV"
+          d="bin/packages/${{ matrix.arch }}/packages_ci"
+          ext=ipk
+          [ '${{ matrix.sdk }}' = 'openwrt-24.10' ] || ext=apk
+          echo "EXT=$ext" >> "$GITHUB_ENV"
+          if [ "$CONTENT" = 'lucky' ]; then
+            rm -f "$d"/luci-app-lucky[_-]*."$ext"
+          elif [ "$CONTENT" = 'luci-app-lucky' ]; then
+            rm -f "$d"/lucky[_-]*."$ext"
+          fi
+          for f in "$d"/luci-app-lucky[_-]*."$ext"; do
+            [ -e "$f" ] || continue
+            [ "$f" = "$d/luci-app-lucky_${pv}.${ext}" ] || mv "$f" "$d/luci-app-lucky_${pv}.${ext}"
+          done
+          for f in "$d"/lucky[_-]*."$ext"; do
+            [ -e "$f" ] || continue
+            case "${f##*/}" in
+              *"${{ matrix.version }}"*) ;;
+              *) echo "::error::core package ${f##*/} is not version ${{ matrix.version }}"; exit 1 ;;
+            esac
+            [ "$f" = "$d/lucky_${core}.${ext}" ] || mv "$f" "$d/lucky_${core}.${ext}"
+          done
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}_${{ env.EXT }}
+          path: bin/packages/${{ matrix.arch }}/packages_ci/*.${{ env.EXT }}
+          if-no-files-found: ignore
+          overwrite: true
+
+  release:
+    name: Publish V${{ matrix.version }}
+    needs: [setup, build]
+    if: ${{ !cancelled() && needs.setup.result == 'success' && needs.build.result == 'success' && inputs.publish }}
+    concurrency:
+      group: release-openwrt-lucky
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.setup.outputs.versions) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: V${{ matrix.version }}_*
+          path: dist
+      - name: Create release archives
+        run: |
+          for d in dist/V${{ matrix.version }}_*; do
+            [ -d "$d" ] || continue
+            key=${d##*/}
+            key=${key%_ipk}
+            key=${key%_apk}
+            for f in "$d"/*; do
+              [ -e "$f" ] || continue
+              zip -j -q "${key}.zip" "$f"
+            done
+          done
+      - name: Upload to release
+        if: ${{ hashFiles(format('V{0}_*.zip', matrix.version)) != '' }}
+        uses: ncipollo/release-action@v1
+        with:
+          tag: Openwrt_Lucky
+          name: Openwrt_Lucky
+          allowUpdates: true
+          artifacts: V${{ matrix.version }}_*.zip
