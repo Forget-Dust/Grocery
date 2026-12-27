@@ -41,11 +41,11 @@ services:
   1panel:
     restart: always
     profiles: [disabled]
-    ports: ["8000:8000"]
+    ports: ["8000:10086"]
     networks: [diy_bridge]
     container_name: 1panel
     image: docker.1ms.run/moelin/1panel
-    environment: {TZ: Asia/Shanghai,BASE_DIR: /opt,ENTRANCE: 1panel,PORT: "8000"}
+    environment: {TZ: Asia/Shanghai,ENTRANCE: 1panel}
     volumes: ["./data/1panel:/opt/1panel","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 联通token(8010)
