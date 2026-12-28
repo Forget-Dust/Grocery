@@ -1,3 +1,5 @@
+# docker compose --profile disabled [pull;up -d;down;ps;config;restart]
+
 networks:
   diy_bridge:
     driver: bridge
@@ -8,7 +10,7 @@ services:
 # watchtower
   watchtower:
     restart: always
-    networks: [diy_bridge]
+    network_mode: host
     container_name: watchtower
     image: docker.1ms.run/nickfedor/watchtower
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
@@ -18,8 +20,7 @@ services:
   openlist:
     user: "0:0"
     restart: always
-    ports: ["5244:5244"]
-    networks: [diy_bridge]
+    network_mode: host
     container_name: openlist
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/openlistteam/openlist
@@ -28,14 +29,25 @@ services:
 # lucky(16601)
   lucky:
     restart: always
+    network_mode: host
     profiles: [disabled]
     container_name: lucky
-    networks: [diy_bridge]
     environment: {TZ: Asia/Shanghai}
     image: docker.1ms.run/gdy666/lucky
-    ports: ["16601:16601","10000:10000"]
     sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
+
+# gately(16680)
+  gately:
+    restart: always
+    network_mode: host
+    profiles: [disabled]
+    cap_add: [NET_ADMIN]
+    container_name: gately
+    environment: {TZ: Asia/Shanghai}
+    image: ghcr.1ms.run/wangwanjie/gately
+    sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
+    volumes: ["./data/gately:/etc/gately","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 1panel(8000)
   1panel:
