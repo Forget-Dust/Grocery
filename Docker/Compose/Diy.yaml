@@ -12,7 +12,7 @@ services:
     restart: always
     network_mode: host
     container_name: watchtower
-    image: docker.1ms.run/nickfedor/watchtower
+    image: docker.1ms.run/nickfedor/watchtower:latest
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
     environment: {TZ: Asia/Shanghai,WATCHTOWER_CLEANUP: "true",WATCHTOWER_SCHEDULE: "0 0 6 * * *"}
 
@@ -23,7 +23,7 @@ services:
     network_mode: host
     container_name: openlist
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/openlistteam/openlist-aria2
+    image: docker.1ms.run/openlistteam/openlist:latest-aio
     volumes: ["./data:/overlay","./data/openlist:/opt/openlist/data"]
 
 # lucky(16601)
@@ -33,7 +33,7 @@ services:
     profiles: [disabled]
     container_name: lucky
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/gdy666/lucky
+    image: docker.1ms.run/gdy666/lucky:latest
     volumes: ["./data/lucky:/app/conf","/var/run/docker.sock:/var/run/docker.sock"]
 
 # gately(16680)
@@ -44,7 +44,7 @@ services:
     cap_add: [NET_ADMIN]
     container_name: gately
     environment: {TZ: Asia/Shanghai}
-    image: ghcr.1ms.run/wangwanjie/gately
+    image: ghcr.1ms.run/wangwanjie/gately:latest
     volumes: ["./data/gately:/etc/gately","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 1panel(8000)
@@ -54,7 +54,7 @@ services:
     ports: ["8000:10086"]
     networks: [diy_bridge]
     container_name: 1panel
-    image: docker.1ms.run/moelin/1panel
+    image: docker.1ms.run/moelin/1panel:latest
     environment: {TZ: Asia/Shanghai,ENTRANCE: 1panel}
     volumes: ["./data/1panel:/opt/1panel","/var/run/docker.sock:/var/run/docker.sock"]
 
@@ -66,7 +66,7 @@ services:
     networks: [diy_bridge]
     restart: unless-stopped
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/twh808/unicom-login
+    image: docker.1ms.run/twh808/unicom-login:latest
 
 # 青龙面板(8011)
   qinglong:
@@ -77,7 +77,7 @@ services:
     container_name: qinglong
     environment: {TZ: Asia/Shanghai}
     volumes: ["./data/qinglong:/ql/data"]
-    image: docker.1ms.run/whyour/qinglong
+    image: docker.1ms.run/whyour/qinglong:latest
 
 # 呆呆面板(8012)
   ddpanel:
@@ -88,7 +88,7 @@ services:
     restart: unless-stopped
     environment: {TZ: Asia/Shanghai}
     volumes: ["./data/ddpanel:/app/Dumb-Panel"]
-    image: docker.1ms.run/linzixuanzz/daidai-panel
+    image: docker.1ms.run/linzixuanzz/daidai-panel:latest
 
 # adguardhome(8013)
   adguardhome:
@@ -97,7 +97,7 @@ services:
     restart: unless-stopped
     container_name: adguardhome
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/adguard/adguardhome
+    image: docker.1ms.run/adguard/adguardhome:latest
     ports: ["8013:3000","53:53/tcp","53:53/udp","853:853/tcp","853:853/udp"]
     sysctls: [net.ipv6.conf.all.disable_ipv6=0,net.ipv6.conf.all.forwarding=1]
     volumes: ["./data/adguardhome/data:/opt/adguardhome/work/data","./data/adguardhome/conf:/opt/adguardhome/conf"]
@@ -109,7 +109,7 @@ services:
     restart: unless-stopped
     container_name: aptlinux
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/library/debian
+    image: docker.1ms.run/library/debian:latest
     entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || (apt-get update && apt-get install -y curl));bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.cernet.edu.cn --protocol http --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]
 
 # yum-linux
@@ -119,5 +119,5 @@ services:
     restart: unless-stopped
     container_name: yumlinux
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/library/rockylinux
+    image: docker.1ms.run/library/rockylinux:latest
     entrypoint: ["/bin/bash", "-c", "set -e;m=/var/cache/.mirror_done;if [ ! -f \"$$m\" ];then (command -v curl &>/dev/null || yum install -y curl);bash <(curl -sfSL https://linuxmirrors.cn/main.sh) --source mirrors.cernet.edu.cn --protocol http --install-epel true --backup true --upgrade-software true --clean-cache true --ignore-backup-tips;echo `(date)`>\"$$m\";fi;exec tail -f /dev/null"]
