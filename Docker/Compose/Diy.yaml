@@ -23,7 +23,7 @@ services:
     network_mode: host
     container_name: openlist
     environment: {TZ: Asia/Shanghai}
-    image: docker.1ms.run/openlistteam/openlist
+    image: docker.1ms.run/openlistteam/openlist-aria2
     volumes: ["./data:/overlay","./data/openlist:/opt/openlist/data"]
 
 # lucky(16601)
