@@ -13,7 +13,6 @@ permissions: { contents: write }
 
 concurrency:
   group: build-release-${{ inputs.script }}
-  cancel-in-progress: false
 
 jobs:
   build:
