@@ -3,7 +3,6 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-lucky
 PKG_VERSION:=3.0.3
 PKG_RELEASE:=15
-
 LUCKY_VERSION?=2.27.2
 LUCKY_VARIANT?=lucky_docker
 
@@ -17,16 +16,9 @@ LUCKY_URL:=https://release.66666.host/v$(LUCKY_VERSION)/$(LUCKY_VERSION)_$(LUCKY
 
 define Build/Prepare/luci-app-lucky
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin
-	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || wget \
-		$(LUCKY_URL) -O $(PKG_BUILD_DIR)/$(LUCKY_TARBALL)
+	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || wget $(LUCKY_URL) -O $(PKG_BUILD_DIR)/$(LUCKY_TARBALL)
 	tar -xzf $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
-	rm -f $(PKG_BUILD_DIR)/root/etc/config/lucky \
-		$(PKG_BUILD_DIR)/root/etc/init.d/lucky \
-		$(PKG_BUILD_DIR)/root/etc/uci-defaults/luci-app-lucky
-	rmdir $(PKG_BUILD_DIR)/root/etc/config \
-		$(PKG_BUILD_DIR)/root/etc/init.d \
-		$(PKG_BUILD_DIR)/root/etc/uci-defaults \
-		$(PKG_BUILD_DIR)/root/etc 2>/dev/null || :
+	rm -rf $(PKG_BUILD_DIR)/root/etc
 endef
 
 define Package/lucky
@@ -53,17 +45,12 @@ endef
 
 define Package/luci-app-lucky/postinst
 [ -n "$${IPKG_INSTROOT}" ] || {
-	rm -f /tmp/luci-indexcache.*
-	rm -rf /tmp/luci-modulecache/
+	rm -f /tmp/luci-indexcache.*; rm -rf /tmp/luci-modulecache/
 	/etc/init.d/rpcd reload 2>/dev/null
-	[ -f /etc/uci-defaults/luci-app-lucky-sync ] && {
-		/etc/uci-defaults/luci-app-lucky-sync
-		rm -f /etc/uci-defaults/luci-app-lucky-sync
-	}
+	[ -x /etc/init.d/lucky ] && /etc/init.d/lucky restart >/dev/null 2>&1
 	exit 0
 }
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk
-
 $(eval $(call BuildPackage,lucky))

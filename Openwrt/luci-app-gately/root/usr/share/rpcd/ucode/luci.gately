@@ -1,0 +1,61 @@
+#!/usr/bin/ucode
+'use strict';
+import { access, popen, readfile } from 'fs';
+const PROG = '/usr/bin/gately';
+const CONFDIR = '/etc/gately';
+const INIT = '/etc/init.d/gately';
+
+function setting(key) {
+	let s = readfile(CONFDIR + '/gately.json') ?? '';
+	let m = regexp(s, new RegExp('"' + key + '"\\s*:\\s*"([^"]*)"'));
+	return m ? m[1] : '';
+}
+
+function pidof() {
+	if (!access(PROG)) return 0;
+	let fd = popen('/bin/pidof gately');
+	if (!fd) return 0;
+	let out = trim(fd.read('all'));
+	fd.close();
+	return out != '' ? int(out) : 0;
+}
+
+function run(cmd) {
+	let fd = popen(cmd + ' 2>&1; echo __RC__:$?');
+	let out = fd ? trim(fd.read('all') ?? '') : '';
+	if (fd) fd.close();
+	let rc = 1, text = '';
+	for (let line in split(out, '\n')) {
+		let m = regexp(line, /^__RC__:(\d+)$/);
+		if (m) rc = int(m[1]);
+		else text += (text != '' ? '\n' : '') + line;
+	}
+	return { code: rc, output: text };
+}
+
+return {
+	'luci.gately': {
+		get_Info: { call: function() {
+			let pid = pidof();
+			return {
+				Running: pid > 0 ? 1 : 0,
+				Pid: pid,
+				Port: uci.get('gately', 'main', 'port') || '16680',
+				SafePathUci: uci.get('gately', 'main', 'safe_path') || '',
+				SafePath: setting('safePath')
+			};
+		} },
+		action: { call: function(req) {
+			let name = req?.name ?? '';
+			if (name == 'start' || name == 'stop' || name == 'restart')
+				return access(INIT) ? run(INIT + ' ' + name) : { code: 1, output: 'gately is not installed' };
+			if (name == 'reset-password') {
+				if (!access(PROG)) return { code: 1, output: 'gately is not installed' };
+				let dir = uci.get('gately', 'main', 'configdir') || CONFDIR;
+				if (!regexp(dir, /^\/[A-Za-z0-9_.\/-]*$/)) dir = CONFDIR;
+				return run(PROG + ' reset-password -c ' + dir + ' -y');
+			}
+			return { code: 1, output: 'unsupported action' };
+		} }
+	}
+};

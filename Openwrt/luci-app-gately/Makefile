@@ -1,0 +1,63 @@
+include $(TOPDIR)/rules.mk
+
+PKG_NAME:=luci-app-gately
+PKG_VERSION:=0.1.0
+PKG_RELEASE:=1
+GATELY_VERSION?=0.6.4
+
+LUCI_TITLE:=LuCI Support for Gately
+LUCI_DEPENDS:=+luci-base +gately
+LUCI_PKGARCH:=all
+
+GATELY_RELEASE?=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)
+GATELY_GOARCH:=$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst mipsel,mipsle,$(ARCH))))
+GATELY_TARBALL:=gately_$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
+GATELY_URL:=$(GATELY_RELEASE)/$(GATELY_TARBALL)
+
+define Build/Prepare/luci-app-gately
+	mkdir -p $(PKG_BUILD_DIR)/usr/bin
+	[ -f $(PKG_BUILD_DIR)/$(GATELY_TARBALL) ] || wget $(GATELY_URL) -O $(PKG_BUILD_DIR)/$(GATELY_TARBALL)
+	tar -xzf $(PKG_BUILD_DIR)/$(GATELY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
+	chmod +x $(PKG_BUILD_DIR)/usr/bin/gately
+	rm -rf $(PKG_BUILD_DIR)/root/etc
+endef
+
+define Package/gately
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Gately core
+  VERSION:=$(GATELY_VERSION)
+  PKGARCH:=$(ARCH_PACKAGES)
+  DEPENDS:=+ca-bundle
+endef
+
+define Package/gately/conffiles
+/etc/config/gately
+endef
+
+define Package/gately/install
+	$(INSTALL_DIR) $(1)/usr/bin $(1)/etc/init.d $(1)/etc/config $(1)/etc/uci-defaults $(1)/usr/lib/upgrade/keep.d
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/usr/bin/gately $(1)/usr/bin/gately
+	$(INSTALL_BIN) $(CURDIR)/root/etc/init.d/gately $(1)/etc/init.d/gately
+	$(INSTALL_BIN) $(CURDIR)/root/etc/uci-defaults/luci-app-gately $(1)/etc/uci-defaults/luci-app-gately
+	$(INSTALL_CONF) $(CURDIR)/root/etc/config/gately $(1)/etc/config/gately
+	$(INSTALL_DATA) $(CURDIR)/root/usr/lib/upgrade/keep.d/gately $(1)/usr/lib/upgrade/keep.d/gately
+endef
+
+define Package/luci-app-gately/postinst
+[ -n "$${IPKG_INSTROOT}" ] || {
+	rm -f /tmp/luci-indexcache.*; rm -rf /tmp/luci-modulecache/
+	/etc/init.d/rpcd reload 2>/dev/null
+	CONFDIR=/etc/gately
+	if [ -x /etc/init.d/gately ] && [ -f "$$CONFDIR/gately.json" ]; then
+		port=$$(jsonfilter -i "$$CONFDIR/gately.json" -e '@.listen' 2>/dev/null | sed 's/.*://')
+		case "$$port" in ''|*[!0-9]*) ;; *)
+			[ "$$(uci -q get gately.main.port)" = "$$port" ] || { uci -q set gately.main.port="$$port"; uci -q commit gately; }
+		;; esac
+	fi
+	exit 0
+}
+endef
+
+include $(TOPDIR)/feeds/luci/luci.mk
+$(eval $(call BuildPackage,gately))

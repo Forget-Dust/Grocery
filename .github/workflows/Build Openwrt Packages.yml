@@ -1,0 +1,281 @@
+name: Build Openwrt Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: 'Projects to build (manual input): all (every discovered project), or comma/semicolon separated names'
+        required: true
+        default: all
+        type: string
+      version:
+        description: 'Core versions, comma/semicolon separated. Bare value applies to selected projects; <project>:<version> sets each separately; empty uses each Makefile default.'
+        required: true
+        default: 'lucky:2.27.2,gately:0.6.4'
+        type: string
+      arch:
+        description: 'SDK target: all (both), x86_64, or aarch64_generic'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - x86_64
+          - aarch64_generic
+      content:
+        description: 'Build content: all (core + LuCI app), luci (LuCI app only), core (core only)'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - luci
+          - core
+      format:
+        description: 'Package format: all (both), ipk, or apk'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - ipk
+          - apk
+      publish:
+        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    name: Parse inputs
+    runs-on: ubuntu-latest
+    outputs:
+      builds: ${{ steps.parse.outputs.builds }}
+      releases: ${{ steps.parse.outputs.releases }}
+      content: ${{ steps.parse.outputs.content }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse inputs
+        id: parse
+        env:
+          RAW_VERSIONS: ${{ inputs.version }}
+          RAW_PROJECT: ${{ inputs.project }}
+          RAW_ARCHS: ${{ inputs.arch }}
+          RAW_CONTENT: ${{ inputs.content }}
+          RAW_FORMAT: ${{ inputs.format }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          # Extension: drop Openwrt/luci-app-<name>/Makefile (with <NAME>_VERSION?=)
+          # into the repo; projects and their default versions are discovered here.
+          TARGETS = ['x86_64', 'aarch64_generic']
+          FORMATS = ['ipk', 'apk']
+          SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'SNAPSHOT'}
+
+          def discover():
+              out = {}
+              if not os.path.isdir('Openwrt'):
+                  return out
+              for name in sorted(os.listdir('Openwrt')):
+                  mf = 'Openwrt/' + name + '/Makefile'
+                  if not name.startswith('luci-app-') or not os.path.isfile(mf):
+                      continue
+                  p = name[len('luci-app-'):]
+                  if not re.fullmatch(r'[a-z0-9_]+', p):
+                      continue
+                  m = re.search(r'^' + p.upper() + r'_VERSION\?=\s*(\S+)', open(mf).read(), re.M)
+                  if m:
+                      out[p] = m.group(1)
+              return out
+
+          DEFAULTS = discover()
+          PROJECTS = sorted(DEFAULTS)
+          if not PROJECTS:
+              raise SystemExit('no project found: Openwrt/luci-app-<name>/Makefile missing')
+
+          def split(raw, lower=False):
+              return list(dict.fromkeys(
+                  (x.strip().lower() if lower else x.strip())
+                  for x in re.split(r'[,;，；]', raw) if x.strip()))
+
+          def parse_projects(raw):
+              items = split(raw, True)
+              if not items:
+                  raise SystemExit(f'invalid project: empty, choose from {PROJECTS} or all')
+              if 'all' in items and len(items) > 1:
+                  raise SystemExit('cannot mix all with project names')
+              projects = PROJECTS[:] if items == ['all'] else items
+              if any(p not in PROJECTS for p in projects):
+                  raise SystemExit(f'invalid project: {raw}, choose from {PROJECTS} or all')
+              return projects
+
+          def parse_versions(raw, projects):
+              items = split(raw)
+              if any(':' in x for x in items) and any(':' not in x for x in items):
+                  raise SystemExit('cannot mix project-prefixed and bare versions; '
+                                   'use either bare values (selected projects) or all prefixed')
+              out = {p: [] for p in projects}
+              for x in items:
+                  if ':' in x:
+                      p, v = x.split(':', 1)
+                      p, v = p.strip().lower(), v.strip()
+                      if p not in PROJECTS or not re.fullmatch(r'[A-Za-z0-9_.-]+', v):
+                          raise SystemExit(f'invalid version spec: {x}')
+                      out.setdefault(p, []).append(v)
+                  else:
+                      if not re.fullmatch(r'[A-Za-z0-9_.-]+', x):
+                          raise SystemExit(f'invalid version: {x}')
+                      for p in projects:
+                          out[p].append(x)
+              for p in projects:
+                  if not out[p]:
+                      out[p] = [DEFAULTS[p]]
+              return {p: list(dict.fromkeys(out[p])) for p in projects}
+
+          projects = parse_projects(os.environ['RAW_PROJECT'])
+          version_map = parse_versions(os.environ['RAW_VERSIONS'], projects)
+          target = os.environ['RAW_ARCHS'].strip().lower()
+          targets = TARGETS[:] if target == 'all' else [target]
+          if any(x not in TARGETS for x in targets):
+              raise SystemExit(f'invalid arch: {target}, choose from {TARGETS} or all')
+          content = os.environ['RAW_CONTENT'].strip().lower()
+          if content not in ('all', 'luci', 'core'):
+              raise SystemExit(f'invalid content: {content}, choose from all, luci, core')
+          fmt = os.environ['RAW_FORMAT'].strip().lower()
+          formats = FORMATS[:] if fmt == 'all' else [fmt]
+          if any(x not in FORMATS for x in formats):
+              raise SystemExit(f'invalid format: {fmt}, choose from {FORMATS} or all')
+          sdks = [SDK_FOR_FORMAT[x] for x in formats]
+
+          builds, releases = [], []
+          for p in projects:
+              for v in version_map[p]:
+                  releases.append({'project': p, 'version': v,
+                                   'tag': 'Openwrt_' + p.capitalize()})
+                  for a in targets:
+                      for s in sdks:
+                          builds.append({'project': p, 'version': v,
+                                         'arch': a, 'sdk': s})
+          out = {'builds': builds, 'releases': releases, 'content': content}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              for k, v in out.items():
+                  f.write(f'{k}={v if isinstance(v, str) else json.dumps(v, separators=(",", ":"))}\n')
+          PY
+
+  build:
+    name: Build ${{ matrix.project }} V${{ matrix.version }}-${{ matrix.arch }}-${{ matrix.sdk }}
+    needs: setup
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.builds) }}
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set build variables
+        env:
+          CORE_VERSION: ${{ matrix.version }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          f="Openwrt/luci-app-$PROJECT/Makefile"
+          prefix=$(printf '%s' "$PROJECT" | tr '[:lower:]' '[:upper:]')
+          sed -i -e "s|^${prefix}_VERSION?=.*|${prefix}_VERSION:=$CORE_VERSION|" "$f"
+      - name: Stage package for SDK
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: cp -r "Openwrt/luci-app-$PROJECT" .
+      - name: Build packages
+        uses: sbwml/openwrt-gh-action-sdk@go1.25
+        env:
+          ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
+          FEEDNAME: packages_ci
+          PACKAGES: luci-app-${{ matrix.project }}
+
+      - name: Prepare artifacts
+        env:
+          CONTENT: ${{ needs.setup.outputs.content }}
+          PROJECT: ${{ matrix.project }}
+          VERSION: ${{ matrix.version }}
+          ARCH: ${{ matrix.arch }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          app="luci-app-$PROJECT"
+          f="Openwrt/$app/Makefile"
+          pkgver=$(sed -n 's/^PKG_VERSION:=//p' "$f" | tr -d ' \r')
+          pkgrel=$(sed -n 's/^PKG_RELEASE:=//p' "$f" | tr -d ' \r')
+          pv="${pkgver}-r${pkgrel}"
+          core="V${VERSION}_${ARCH}"
+          seg=''
+          [ "$CONTENT" = all ] || seg="_$CONTENT"
+          echo "ARTIFACT=V${VERSION}_${PROJECT}_${ARCH}${seg}" >> "$GITHUB_ENV"
+          d="bin/packages/${ARCH}/packages_ci"
+          ext=ipk
+          [ "$SDK" = 'openwrt-24.10' ] || ext=apk
+          echo "EXT=$ext" >> "$GITHUB_ENV"
+          if [ "$CONTENT" = core ]; then
+            rm -f "$d"/"$app"[_-]*."$ext"
+          elif [ "$CONTENT" = luci ]; then
+            rm -f "$d"/"$PROJECT"[_-]*."$ext"
+          fi
+          for fn in "$d"/"$app"[_-]*."$ext"; do
+            [ -e "$fn" ] || continue
+            [ "$fn" = "$d/${app}_${pv}.${ext}" ] || mv "$fn" "$d/${app}_${pv}.${ext}"
+          done
+          for fn in "$d"/"$PROJECT"[_-]*."$ext"; do
+            [ -e "$fn" ] || continue
+            case "${fn##*/}" in
+              *"$VERSION"*) ;;
+              *) echo "::error::core package ${fn##*/} is not version $VERSION"; exit 1 ;;
+            esac
+            [ "$fn" = "$d/${PROJECT}_${core}.${ext}" ] || mv "$fn" "$d/${PROJECT}_${core}.${ext}"
+          done
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}_${{ env.EXT }}
+          path: bin/packages/${{ matrix.arch }}/packages_ci/*.${{ env.EXT }}
+          if-no-files-found: ignore
+          overwrite: true
+
+  release:
+    name: Publish ${{ matrix.project }} V${{ matrix.version }}
+    needs: [setup, build]
+    if: ${{ needs.setup.result == 'success' && needs.build.result == 'success' && inputs.publish }}
+    concurrency:
+      group: release-openwrt-${{ matrix.project }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.releases) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: V${{ matrix.version }}_${{ matrix.project }}_*
+          path: dist
+      - name: Create release archives
+        run: |
+          for d in dist/V${{ matrix.version }}_${{ matrix.project }}_*; do
+            [ -d "$d" ] || continue
+            key=${d##*/}
+            key=${key%_ipk}
+            key=${key%_apk}
+            for f in "$d"/*; do
+              [ -e "$f" ] || continue
+              zip -j -q "${key}.zip" "$f"
+            done
+          done
+      - name: Upload to release
+        if: ${{ hashFiles(format('V{0}_{1}_*.zip', matrix.version, matrix.project)) != '' }}
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ matrix.tag }}
+          name: ${{ matrix.tag }}
+          allowUpdates: true
+          artifacts: V${{ matrix.version }}_${{ matrix.project }}_*.zip

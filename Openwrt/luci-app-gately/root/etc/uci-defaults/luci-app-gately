@@ -1,0 +1,11 @@
+#!/bin/sh
+[ -f /etc/config/ucitrack ] && uci -q batch <<-EOF >/dev/null
+	delete ucitrack.@gately[-1]
+	add ucitrack gately
+	set ucitrack.@gately[-1].init=gately
+	commit ucitrack
+EOF
+rm -rf /tmp/luci-*
+/etc/init.d/gately enable
+/etc/init.d/gately restart
+exit 0
