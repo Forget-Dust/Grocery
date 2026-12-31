@@ -13,11 +13,11 @@ LUCI_PKGARCH:=all
 
 LUCKY_SUFFIX:=$(if $(filter lucky,$(LUCKY_VARIANT)),,_$(LUCKY_VARIANT))
 LUCKY_TARBALL:=lucky_$(LUCKY_VERSION)_Linux_$(patsubst aarch64,arm64,$(ARCH))$(LUCKY_SUFFIX).tar.gz
-LUCKY_URL:=https://release.66666.host/v$(LUCKY_VERSION)/$(LUCKY_VERSION)_$(LUCKY_VARIANT)/$(LUCKY_TARBALL)
+LUCKY_URL:=https://github.com/gdy666/lucky/releases/download/v$(LUCKY_VERSION)/$(LUCKY_TARBALL)
 
 define Build/Prepare/luci-app-lucky
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin
-	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || wget $(LUCKY_URL) -O $(PKG_BUILD_DIR)/$(LUCKY_TARBALL)
+	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || wget -T 60 -t 2 $(LUCKY_URL) -O $(PKG_BUILD_DIR)/$(LUCKY_TARBALL)
 	tar -xzf $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
 	rm -rf $(PKG_BUILD_DIR)/root/etc
 endef

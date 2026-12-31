@@ -16,7 +16,7 @@ GATELY_URL:=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VER
 
 define Build/Prepare/luci-app-gately
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin
-	[ -f $(PKG_BUILD_DIR)/$(GATELY_TARBALL) ] || wget $(GATELY_URL) -O $(PKG_BUILD_DIR)/$(GATELY_TARBALL)
+	[ -f $(PKG_BUILD_DIR)/$(GATELY_TARBALL) ] || wget -T 60 -t 2 $(GATELY_URL) -O $(PKG_BUILD_DIR)/$(GATELY_TARBALL)
 	tar -xzf $(PKG_BUILD_DIR)/$(GATELY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
 	chmod +x $(PKG_BUILD_DIR)/usr/bin/gately
 	rm -rf $(PKG_BUILD_DIR)/root/etc
