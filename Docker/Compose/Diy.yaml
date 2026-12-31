@@ -44,7 +44,7 @@ services:
     cap_add: [NET_ADMIN]
     container_name: gately
     environment: {TZ: Asia/Shanghai}
-    image: ghcr.1ms.run/wangwanjie/gately:latest
+    image: docker.1ms.run/vanjayak/gately:latest
     volumes: ["./data/gately:/etc/gately","/var/run/docker.sock:/var/run/docker.sock"]
 
 # 1panel(8000)
