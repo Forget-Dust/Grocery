@@ -11,7 +11,7 @@ LUCI_PKGARCH:=all
 
 GATELY_RELEASE?=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)
 GATELY_GOARCH:=$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst mipsel,mipsle,$(ARCH))))
-GATELY_TARBALL:=gately_$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
+GATELY_TARBALL:=gately_v$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
 GATELY_URL:=$(GATELY_RELEASE)/$(GATELY_TARBALL)
 
 define Build/Prepare/luci-app-gately

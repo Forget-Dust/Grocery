@@ -4,7 +4,7 @@ PKG_NAME:=luci-app-lucky
 PKG_VERSION:=3.0.3
 PKG_RELEASE:=15
 LUCKY_VERSION?=2.27.2
-LUCKY_VARIANT?=lucky_docker
+LUCKY_VARIANT?=lucky
 
 LUCI_TITLE:=LuCI Support for Lucky
 LUCI_DEPENDS:=+luci-base +lucky
