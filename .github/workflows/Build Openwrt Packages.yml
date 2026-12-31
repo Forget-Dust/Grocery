@@ -74,7 +74,9 @@ jobs:
           # into the repo; projects and their default versions are discovered here.
           TARGETS = ['x86_64', 'aarch64_generic']
           FORMATS = ['ipk', 'apk']
-          SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'SNAPSHOT'}
+          # SNAPSHOT SDK images ship no toolchain and run setup.sh (wget from
+          # downloads.openwrt.org) at container start, which is slow and flaky.
+          SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
 
           def discover():
               out = {}
