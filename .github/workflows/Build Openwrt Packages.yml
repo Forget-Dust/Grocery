@@ -11,7 +11,7 @@ on:
       version:
         description: 'Core versions, comma/semicolon separated. Bare value applies to selected projects; <project>:<version> sets each separately; empty uses each Makefile default.'
         required: true
-        default: 'lucky:2.27.2,gately:0.6.4'
+        default: 'latest'
         type: string
       arch:
         description: 'SDK target: all (both), x86_64, or aarch64_generic'
@@ -68,41 +68,65 @@ jobs:
           RAW_FORMAT: ${{ inputs.format }}
         run: |
           python3 - <<'PY'
-          import json, os, re
+          import json, os, re, urllib.request
 
-          # Extension: drop Openwrt/luci-app-<name>/Makefile (with <NAME>_VERSION?=)
-          # into the repo; projects and their default versions are discovered here.
+          # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
           TARGETS = ['x86_64', 'aarch64_generic']
           FORMATS = ['ipk', 'apk']
-          # SNAPSHOT SDK images ship no toolchain and run setup.sh (wget from
-          # downloads.openwrt.org) at container start, which is slow and flaky.
+          # Stable SDK tags avoid SNAPSHOT setup.sh (slow wget of the toolchain).
           SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
+          VER = re.compile(r'[A-Za-z0-9_.-]+')
 
-          def discover():
-              out = {}
-              if not os.path.isdir('Openwrt'):
-                  return out
-              for name in sorted(os.listdir('Openwrt')):
-                  mf = 'Openwrt/' + name + '/Makefile'
-                  if not name.startswith('luci-app-') or not os.path.isfile(mf):
-                      continue
-                  p = name[len('luci-app-'):]
-                  if not re.fullmatch(r'[a-z0-9_]+', p):
-                      continue
-                  m = re.search(r'^' + p.upper() + r'_VERSION\?=\s*(\S+)', open(mf).read(), re.M)
-                  if m:
-                      out[p] = m.group(1)
+          def choices(raw, values, label):
+              v = raw.strip().lower()
+              out = values if v == 'all' else [v]
+              if any(x not in values for x in out):
+                  raise SystemExit(f'invalid {label}: {v}, choose from {values} or all')
               return out
 
-          DEFAULTS = discover()
+          def discover():
+              defaults, repos = {}, {}
+              if not os.path.isdir('Openwrt'):
+                  return defaults, repos
+              for name in sorted(os.listdir('Openwrt')):
+                  if not name.startswith('luci-app-'):
+                      continue
+                  p = name[len('luci-app-'):]
+                  mf = f'Openwrt/{name}/Makefile'
+                  if not re.fullmatch(r'[a-z0-9_]+', p) or not os.path.isfile(mf):
+                      continue
+                  vals = dict(re.findall(r'^' + p.upper() + r'_(\w+)[:?]=\s*(\S+)',
+                                         open(mf).read(), re.M))
+                  if 'VERSION' in vals:
+                      defaults[p] = vals['VERSION']
+                      if 'REPO' in vals:
+                          repos[p] = vals['REPO']
+              return defaults, repos
+
+          DEFAULTS, REPOS = discover()
           PROJECTS = sorted(DEFAULTS)
           if not PROJECTS:
               raise SystemExit('no project found: Openwrt/luci-app-<name>/Makefile missing')
 
           def split(raw, lower=False):
-              return list(dict.fromkeys(
-                  (x.strip().lower() if lower else x.strip())
-                  for x in re.split(r'[,;，；]', raw) if x.strip()))
+              parts = (s.strip() for s in re.split(r'[,;，；]', raw))
+              return list(dict.fromkeys(x.lower() if lower else x for x in parts if x))
+
+          def latest_version(p):
+              repo = REPOS.get(p)
+              if not repo:
+                  raise SystemExit(f'cannot resolve latest for {p}: '
+                                   'add <NAME>_REPO:=owner/repo to its Makefile')
+              try:
+                  req = urllib.request.Request(f'https://github.com/{repo}/releases/latest',
+                      headers={'User-Agent': 'openwrt-package-builder'})
+                  u = urllib.request.urlopen(req, timeout=20).geturl()
+              except Exception as e:
+                  raise SystemExit(f'cannot resolve latest for {repo}: {e}')
+              m = re.search(r'/releases/tag/(v?[A-Za-z0-9_.-]+)$', u)
+              if not m:
+                  raise SystemExit(f'cannot resolve latest for {repo}: unexpected url {u!r}')
+              return m.group(1).removeprefix('v')
 
           def parse_projects(raw):
               items = split(raw, True)
@@ -110,7 +134,7 @@ jobs:
                   raise SystemExit(f'invalid project: empty, choose from {PROJECTS} or all')
               if 'all' in items and len(items) > 1:
                   raise SystemExit('cannot mix all with project names')
-              projects = PROJECTS[:] if items == ['all'] else items
+              projects = PROJECTS if items == ['all'] else items
               if any(p not in PROJECTS for p in projects):
                   raise SystemExit(f'invalid project: {raw}, choose from {PROJECTS} or all')
               return projects
@@ -125,47 +149,38 @@ jobs:
                   if ':' in x:
                       p, v = x.split(':', 1)
                       p, v = p.strip().lower(), v.strip()
-                      if p not in PROJECTS or not re.fullmatch(r'[A-Za-z0-9_.-]+', v):
+                      if p not in PROJECTS or not VER.fullmatch(v):
                           raise SystemExit(f'invalid version spec: {x}')
-                      out.setdefault(p, []).append(v)
+                      if p in out: out[p].append(v)
                   else:
-                      if not re.fullmatch(r'[A-Za-z0-9_.-]+', x):
+                      if not VER.fullmatch(x):
                           raise SystemExit(f'invalid version: {x}')
                       for p in projects:
                           out[p].append(x)
               for p in projects:
                   if not out[p]:
                       out[p] = [DEFAULTS[p]]
-              return {p: list(dict.fromkeys(out[p])) for p in projects}
+              return {p: list(dict.fromkeys(
+                  latest_version(p) if v == 'latest' else v for v in out[p]))
+                  for p in projects}
 
           projects = parse_projects(os.environ['RAW_PROJECT'])
           version_map = parse_versions(os.environ['RAW_VERSIONS'], projects)
-          target = os.environ['RAW_ARCHS'].strip().lower()
-          targets = TARGETS[:] if target == 'all' else [target]
-          if any(x not in TARGETS for x in targets):
-              raise SystemExit(f'invalid arch: {target}, choose from {TARGETS} or all')
+          targets = choices(os.environ['RAW_ARCHS'], TARGETS, 'arch')
           content = os.environ['RAW_CONTENT'].strip().lower()
           if content not in ('all', 'luci', 'core'):
               raise SystemExit(f'invalid content: {content}, choose from all, luci, core')
-          fmt = os.environ['RAW_FORMAT'].strip().lower()
-          formats = FORMATS[:] if fmt == 'all' else [fmt]
-          if any(x not in FORMATS for x in formats):
-              raise SystemExit(f'invalid format: {fmt}, choose from {FORMATS} or all')
-          sdks = [SDK_FOR_FORMAT[x] for x in formats]
+          sdks = [SDK_FOR_FORMAT[x] for x in choices(os.environ['RAW_FORMAT'], FORMATS, 'format')]
 
-          builds, releases = [], []
-          for p in projects:
-              for v in version_map[p]:
-                  releases.append({'project': p, 'version': v,
-                                   'tag': 'Openwrt_' + p.capitalize()})
-                  for a in targets:
-                      for s in sdks:
-                          builds.append({'project': p, 'version': v,
-                                         'arch': a, 'sdk': s})
-          out = {'builds': builds, 'releases': releases, 'content': content}
+          releases = [{'project': p, 'version': v, 'tag': 'Openwrt_' + p.capitalize()}
+                      for p in projects for v in version_map[p]]
+          builds = [{'project': p, 'version': v, 'arch': a, 'sdk': s}
+                    for p in projects for v in version_map[p]
+                    for a in targets for s in sdks]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
-              for k, v in out.items():
-                  f.write(f'{k}={v if isinstance(v, str) else json.dumps(v, separators=(",", ":"))}\n')
+              f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
+              f.write(f'releases={json.dumps(releases, separators=(",", ":"))}\n')
+              f.write(f'content={content}\n')
           PY
 
   build:
@@ -211,7 +226,6 @@ jobs:
           pkgver=$(sed -n 's/^PKG_VERSION:=//p' "$f" | tr -d ' \r')
           pkgrel=$(sed -n 's/^PKG_RELEASE:=//p' "$f" | tr -d ' \r')
           pv="${pkgver}-r${pkgrel}"
-          core="V${VERSION}_${ARCH}"
           seg=''
           [ "$CONTENT" = all ] || seg="_$CONTENT"
           echo "ARTIFACT=V${VERSION}_${PROJECT}_${ARCH}${seg}" >> "$GITHUB_ENV"
@@ -234,7 +248,7 @@ jobs:
               *"$VERSION"*) ;;
               *) echo "::error::core package ${fn##*/} is not version $VERSION"; exit 1 ;;
             esac
-            [ "$fn" = "$d/${PROJECT}_${core}.${ext}" ] || mv "$fn" "$d/${PROJECT}_${core}.${ext}"
+            [ "$fn" = "$d/${PROJECT}_V${VERSION}_${ARCH}.${ext}" ] || mv "$fn" "$d/${PROJECT}_V${VERSION}_${ARCH}.${ext}"
           done
 
       - name: Upload artifacts

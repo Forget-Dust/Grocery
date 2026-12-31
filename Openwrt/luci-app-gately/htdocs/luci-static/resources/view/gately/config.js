@@ -18,10 +18,9 @@ function adminURL(info) {
 }
 
 function statusLine(info) {
-	var s = info.Running
-		? [ 'color:green', '✓ Gately - 运行中' + (info.Pid ? ' - PID:' + info.Pid : '') ]
-		: [ 'color:red', '✗ Gately - 未运行' ];
-	return E('em', {}, [ E('span', { 'style': s[0] }, [ s[1] ]) ]);
+	return E('em', {}, [ E('span', { 'style': info.Running ? 'color:green' : 'color:red' }, [
+		info.Running ? '✓ Gately - 运行中' + (info.Pid ? ' - PID:' + info.Pid : '') : '✗ Gately - 未运行'
+	] ) ]);
 }
 
 function serviceButtons(info) {
@@ -62,7 +61,7 @@ function refresh() {
 	});
 }
 
-document.head.appendChild(E('style', { 'id': 'gately-mobile-style' },
+document.head.appendChild(E('style', {},
 	'@media (max-width:700px){#gately_service .cbi-page-actions{display:flex;flex-wrap:wrap;gap:8px}' +
 	'.cbi-section .cbi-value{grid-template-columns:minmax(0,1fr)!important}}'));
 
@@ -106,7 +105,7 @@ return view.extend({
 				E('div', { 'id': 'gately_service' }),
 				E('div', { 'class': 'cbi-section-descr' }, [ '默认账号 admin / gately.cn（首次登录强制改密）' ])
 			]);
-			mapNode.insertBefore(bar, mapNode.querySelector('.cbi-section') || null);
+			mapNode.insertBefore(bar, mapNode.querySelector('.cbi-section'));
 			return refresh().then(function() { return mapNode; });
 		});
 	}

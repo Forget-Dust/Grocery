@@ -3,8 +3,9 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-lucky
 PKG_VERSION:=3.0.3
 PKG_RELEASE:=15
-LUCKY_VERSION?=2.27.2
+LUCKY_VERSION?=latest
 LUCKY_VARIANT?=lucky
+LUCKY_REPO:=gdy666/lucky
 
 LUCI_TITLE:=LuCI Support for Lucky
 LUCI_DEPENDS:=+luci-base +lucky

@@ -3,16 +3,16 @@ include $(TOPDIR)/rules.mk
 PKG_NAME:=luci-app-gately
 PKG_VERSION:=0.1.0
 PKG_RELEASE:=1
-GATELY_VERSION?=0.6.4
+GATELY_VERSION?=latest
+GATELY_REPO:=wangwanjie/gately
 
 LUCI_TITLE:=LuCI Support for Gately
 LUCI_DEPENDS:=+luci-base +gately
 LUCI_PKGARCH:=all
 
-GATELY_RELEASE?=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)
 GATELY_GOARCH:=$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst mipsel,mipsle,$(ARCH))))
 GATELY_TARBALL:=gately_v$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
-GATELY_URL:=$(GATELY_RELEASE)/$(GATELY_TARBALL)
+GATELY_URL:=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)/$(GATELY_TARBALL)
 
 define Build/Prepare/luci-app-gately
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin

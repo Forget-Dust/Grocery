@@ -191,7 +191,7 @@ return view.extend({
             if (value && value.charAt(0) !== '/') return _('Config directory must be an absolute path');
             return true;
         };
-        o = s.option(form.Value, 'safe', _('Safe entrance'), _('Set an installation access path, eg:admin'));
+        s.option(form.Value, 'safe', _('Safe entrance'), _('Set an installation access path, eg:admin'));
         if (parseInt(luckyVersion, 10) >= 3) {
             o = s.option(form.Flag, 'allowwan', _('Allow Internet Access'),
                     _('WAN switch for the admin panel (core v3+ only)'));
