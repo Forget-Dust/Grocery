@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: ${{ !startsWith(inputs.script, 'http') }}
 
       - name: Prepare
@@ -79,7 +79,7 @@ jobs:
           ${SUDO:-} "$RUN" "$(basename "$EP")"
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: out
           path: ${{ steps.p.outputs.out }}/**/*
@@ -94,7 +94,7 @@ jobs:
 
       - name: Release
         if: ${{ inputs.release }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name:    ${{ steps.p.outputs.tag }}
           name:        ${{ steps.p.outputs.tag }}
