@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "Build content: full installer, recovery ISO, or both."
+        description: "Build content: full installer, recovery image, or both."
         required: true
         default: 'Installer'
         type: choice
@@ -25,7 +25,7 @@ on:
           - 'Monterey'
           - 'Big Sur'
       image_format:
-        description: "Installer only: iso for VMs, dmg for USB."
+        description: "iso for VMs, dmg for USB (applies to both installer and recovery)."
         required: true
         default: 'iso'
         type: choice
@@ -71,10 +71,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - name: Build Recovery ISO
+      - name: Build Recovery image
         env:
           MACOS_VERSION: ${{ inputs.macos_version }}
+          IMAGE_FORMAT: ${{ inputs.image_format }}
         run: |
+          set -e
           curl --retry 3 --max-time 10 --connect-timeout 3 -OL \
             "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/master/Utilities/macrecovery/macrecovery.py"
           case "$MACOS_VERSION" in
@@ -87,10 +89,17 @@ jobs:
           esac
           IFS=':' read -r BOARD_ID MODEL VERSION_NAME <<< "$INFO"
           script -q /dev/null python3 macrecovery.py -b "$BOARD_ID" -m "$MODEL" -os latest download
-          ISO_FILE="macOS_${VERSION_NAME}_Recovery.iso"
-          sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
-            -o "$ISO_FILE" com.apple.recovery.boot/BaseSystem.dmg
-          zip -j "${ISO_FILE}.zip" "$ISO_FILE"
+          BASE="com.apple.recovery.boot/BaseSystem.dmg"
+          if [ "$IMAGE_FORMAT" = dmg ]; then
+            OUT="macOS_${VERSION_NAME}_Recovery.dmg.img"
+            hdiutil convert -quiet "$BASE" -format UDRW -o recovery_rw.dmg
+            mv -f recovery_rw.dmg "$OUT"
+          else
+            OUT="macOS_${VERSION_NAME}_Recovery.iso"
+            sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
+              -o "$OUT" "$BASE"
+          fi
+          zip -j -0 "${OUT}.zip" "$OUT"
       - uses: actions/upload-artifact@v7
         with:
           name: macOS-Recovery
