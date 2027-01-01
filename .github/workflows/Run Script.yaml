@@ -29,7 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$SCRIPT" == http* ]]; then
-            curl -fsSL "$SCRIPT" -o /tmp/src
+            aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c \
+              --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30 \
+              --file-allocation=none --allow-overwrite=true --auto-file-renaming=false \
+              -d /tmp -o src "$SCRIPT"
             rm -rf vendor && mkdir vendor
             mime=$(file -b --mime-type /tmp/src); bname=$(basename "$SCRIPT")
             if [[ "$bname" == *.zip ]] || [[ "$mime" == "application/zip" ]]; then unzip -qo /tmp/src -d vendor

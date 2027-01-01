@@ -68,7 +68,10 @@ jobs:
           IMAGE_FORMAT: ${{ inputs.image_format }}
         run: |
           set -e
-          curl --retry 3 --max-time 10 --connect-timeout 3 -OL \
+          aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c \
+            --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30 \
+            --file-allocation=none --allow-overwrite=true --auto-file-renaming=false \
+            -d . -o macrecovery.py \
             "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/master/Utilities/macrecovery/macrecovery.py"
           case "$MACOS_VERSION" in
             "Big Sur")     INFO="Mac-2BD1B31983FE1663:00000000000000000:Big_Sur" ;;

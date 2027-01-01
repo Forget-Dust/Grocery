@@ -14,10 +14,13 @@ LUCI_PKGARCH:=all
 LUCKY_SUFFIX:=$(if $(filter lucky,$(LUCKY_VARIANT)),,_$(LUCKY_VARIANT))
 LUCKY_TARBALL:=lucky_$(LUCKY_VERSION)_Linux_$(patsubst aarch64,arm64,$(ARCH))$(LUCKY_SUFFIX).tar.gz
 LUCKY_URL:=https://github.com/gdy666/lucky/releases/download/v$(LUCKY_VERSION)/$(LUCKY_TARBALL)
+# Evaluated by the workflow prefetch step (make print VAR=<NAME>_URL); never fetched inside the SDK.
 
 define Build/Prepare/luci-app-lucky
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin
-	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || wget -T 60 -t 2 $(LUCKY_URL) -O $(PKG_BUILD_DIR)/$(LUCKY_TARBALL)
+	[ -f $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) ] || \
+		{ cp /feed/.sdk/tarballs/$(LUCKY_TARBALL) $(PKG_BUILD_DIR)/ || \
+		{ echo "::error::core tarball $(LUCKY_TARBALL) not prefetched"; exit 1; }; }
 	tar -xzf $(PKG_BUILD_DIR)/$(LUCKY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
 	rm -rf $(PKG_BUILD_DIR)/root/etc
 endef

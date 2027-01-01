@@ -13,10 +13,13 @@ LUCI_PKGARCH:=all
 GATELY_GOARCH:=$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst mipsel,mipsle,$(ARCH))))
 GATELY_TARBALL:=gately_v$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
 GATELY_URL:=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)/$(GATELY_TARBALL)
+# Evaluated by the workflow prefetch step (make print VAR=<NAME>_URL); never fetched inside the SDK.
 
 define Build/Prepare/luci-app-gately
 	mkdir -p $(PKG_BUILD_DIR)/usr/bin
-	[ -f $(PKG_BUILD_DIR)/$(GATELY_TARBALL) ] || wget -T 60 -t 2 $(GATELY_URL) -O $(PKG_BUILD_DIR)/$(GATELY_TARBALL)
+	[ -f $(PKG_BUILD_DIR)/$(GATELY_TARBALL) ] || \
+		{ cp /feed/.sdk/tarballs/$(GATELY_TARBALL) $(PKG_BUILD_DIR)/ || \
+		{ echo "::error::core tarball $(GATELY_TARBALL) not prefetched"; exit 1; }; }
 	tar -xzf $(PKG_BUILD_DIR)/$(GATELY_TARBALL) -C $(PKG_BUILD_DIR)/usr/bin || exit 1
 	chmod +x $(PKG_BUILD_DIR)/usr/bin/gately
 	rm -rf $(PKG_BUILD_DIR)/root/etc

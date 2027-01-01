@@ -16,6 +16,12 @@ IMAGE_FORMAT="${2:-}"
 OUTPUT_PATH="${3:-}"
 RETRIES_COUNT=10
 EXACT_VERSION="${EXACT_VERSION:-}"
+
+# All file downloads go through aria2c (runner images ship aria2 1.37):
+# multi-connection + resume, HTTP/1.1 only, short retryable segments.
+ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
+      --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
+      --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
 FINAL_OUTPUT_PATH=""
 DISK_ID=""
 
@@ -247,8 +253,7 @@ download_legacy_macos() {
     esac
 
     log_info "Downloading macOS $(get_codename $version_num)..."
-    # If download does not finish within 30 minutes (--max-time 1800), redownload to establish a new connection.
-    curl --retry 5 --max-time 1800 --connect-timeout 10 --progress-bar -L "$download_url" -o "$WORK_DIR/InstallMacOSX.dmg"
+    "${ARIA[@]}" -d "$WORK_DIR" -o InstallMacOSX.dmg "$download_url"
 }
 
 download_mavericks() {
@@ -303,8 +308,7 @@ k=$key")
     log_info "Downloading macOS Mavericks using special method..."
 
     # Download Mavericks InstallESD.dmg
-    # If download does not finish within 30 minutes (--max-time 1800), redownload to establish a new connection.
-    curl --retry 5 --max-time 1800 --connect-timeout 10 --progress-bar -L "$mavericks_url" -H "Cookie: AssetToken=$token" -o "$WORK_DIR/InstallESD.dmg"
+    "${ARIA[@]}" --header="Cookie: AssetToken=$token" -d "$WORK_DIR" -o InstallESD.dmg "$mavericks_url"
 }
 
 install_legacy_app() {
@@ -416,8 +420,7 @@ direct_download_10_13_10_15() {
     # Download all required files
     for filename in "${files[@]}"; do
         log_info "Downloading ${filename}..."
-        curl --retry 5 --max-time 1800 --connect-timeout 10 --progress-bar \
-            -L "${base_url}${filename}" -o "$WORK_DIR/${filename}"
+        "${ARIA[@]}" -d "$WORK_DIR" -o "${filename}" "${base_url}${filename}"
         if [ $? -ne 0 ]; then
             log_error "Failed to download ${filename}"
             return 1

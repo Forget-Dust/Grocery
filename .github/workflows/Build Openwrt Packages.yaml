@@ -180,13 +180,17 @@ jobs:
                      'combos': '|'.join(combos), 'packages': packages}
                     for a in targets for s in sdks]
           sources = [f"{b['id']} {SDK_PATH[b['arch']]} {SDK_PATH[b['sdk']]}" for b in builds]
+          specs = sorted({(b['arch'], p, v) for b in builds
+                          for c in b['combos'].split('|')
+                          for p, v in dict(s.split(':') for s in c.split()).items()})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
               f.write(f'releases={json.dumps(releases, separators=(",", ":"))}\n')
               f.write(f'content={content}\n')
               f.write('sdk_sources<<EOF\n' + '\n'.join(sources) + '\nEOF\n')
+              f.write('tarball_specs<<EOF\n' + '\n'.join(' '.join(s) for s in specs) + '\nEOF\n')
               f.write(f"sdk_key={time.strftime('%Y%m%d', time.gmtime())}-"
-                      f"{hashlib.md5('|'.join(sources).encode()).hexdigest()[:8]}\n")
+                      f"{hashlib.md5(('|'.join(sources) + '|' + '|'.join(' '.join(s) for s in specs)).encode()).hexdigest()[:8]}\n")
           PY
       - name: Prime SDK archives
         id: sdk
@@ -200,17 +204,21 @@ jobs:
           SOURCES: ${{ steps.parse.outputs.sdk_sources }}
         run: |
           set -eu
-          CURL=(curl -fsSL --http1.1 --retry 5 --retry-delay 5 --retry-all-errors
-                --connect-timeout 30 --max-time 1800)
+          # All file downloads go through aria2c: multi-connection + resume,
+          # HTTP/1.1 only (no HTTP/2 stream errors), runner images ship aria2 1.37.
+          ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
+                --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
+                --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
           while read -r id target ver; do
             [ -n "$id" ] || continue
             d="Openwrt/.sdk/$id"; mkdir -p "$d"
             base="releases/$ver/targets/$target"
             for host in downloads.cdn.openwrt.org downloads.openwrt.org; do
-              "${CURL[@]}" -o "$d/sha256sums" "https://$host/$base/sha256sums" || continue
+              rm -f "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2
+              "${ARIA[@]}" -d "$d" -o sha256sums "https://$host/$base/sha256sums" || continue
               name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
               [ -n "$name" ] || continue
-              "${CURL[@]}" -o "$d/$name" "https://$host/$base/$name" || continue
+              "${ARIA[@]}" -d "$d" -o "$name" "https://$host/$base/$name" || continue
               grep -F "*$name" "$d/sha256sums" > "$d/sums"
               echo "$name" > "$d/name"
               (cd "$d" && sha256sum -c sums) || continue
@@ -219,6 +227,30 @@ jobs:
             done
             echo "::error::SDK download/verify failed for $id"; exit 1
           done <<< "$SOURCES"
+      - name: Fetch core tarballs
+        if: ${{ steps.sdk.outputs.cache-hit != 'true' }}
+        env:
+          SPECS: ${{ steps.parse.outputs.tarball_specs }}
+        run: |
+          set -eu
+          ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
+                --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
+                --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
+          d=Openwrt/.sdk/tarballs; mkdir -p "$d"
+          while read -r arch p v; do
+            [ -n "$arch" ] || continue
+            sdkarch=$([ "$arch" = x86_64 ] && echo x86_64 || echo aarch64)
+            u=${p^^}; mf="Openwrt/luci-app-$p/Makefile"; tmp=$(mktemp)
+            echo "ARCH:=$sdkarch" > "$tmp"
+            grep -E '^[A-Za-z0-9_]+[:?]?=' "$mf" | sed "s|^${u}_VERSION?=.*|${u}_VERSION:=$v|" >> "$tmp"
+            echo "print: ; @echo '\$(\$(VAR))'" >> "$tmp"
+            url=$(make -s -f "$tmp" print VAR=${u}_URL)
+            name=$(make -s -f "$tmp" print VAR=${u}_TARBALL)
+            rm -f "$tmp"
+            [ -n "$url" ] && [ -n "$name" ] || { echo "::error::cannot resolve tarball for $p $v"; exit 1; }
+            "${ARIA[@]}" -d "$d" -o "$name" "$url"
+            echo "$p $v ($arch): $name" >> "$GITHUB_STEP_SUMMARY"
+          done <<< "$SPECS"
 
   build:
     name: Build ${{ matrix.id }}
