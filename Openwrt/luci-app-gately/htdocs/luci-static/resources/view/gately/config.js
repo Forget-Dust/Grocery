@@ -14,7 +14,8 @@ var DEFAULT_PORT = '16680';
 function adminURL(info) {
 	var p = String(info.SafePathUci || info.SafePath || '').trim();
 	if (p && p.charAt(0) !== '/') p = '/' + p;
-	return 'http://' + window.location.hostname + ':' + (info.Port || DEFAULT_PORT) + p.replace(/\/+$/, '');
+	while (p.charAt(p.length - 1) === '/') p = p.slice(0, -1);
+	return 'http://' + window.location.hostname + ':' + (info.Port || DEFAULT_PORT) + p;
 }
 
 function statusLine(info) {
@@ -83,7 +84,7 @@ return view.extend({
 		o.placeholder = 'entry';
 		o.rmempty = true;
 		o.validate = function(section_id, value) {
-			return /^\//.test(value || '') ? '安全入口不要带 /，直接填路径名' : true;
+			return String(value || '').charAt(0) === '/' ? '安全入口不要带 /，直接填路径名' : true;
 		};
 
 		o = s.option(form.Value, 'configdir', '配置目录', '需与启动参数 -c 一致');

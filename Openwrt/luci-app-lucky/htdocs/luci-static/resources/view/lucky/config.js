@@ -56,7 +56,12 @@ function renderStatus(info, webport, safe_url) {
     if (isRunning) {
         const safe = safe_url.trim();
         let url = String.format('http://%s:%s/', window.location.hostname, webport);
-        if (safe !== '') url += safe.replace(/^\/+|\/+$/g, '') + '/';
+        if (safe !== '') {
+            let path = safe;
+            while (path.charAt(0) === '/') path = path.slice(1);
+            while (path.charAt(path.length - 1) === '/') path = path.slice(0, -1);
+            url += path + '/';
+        }
         buttons += String.format('<input class="cbi-button cbi-button-reload" type="button" value="%s" onclick="window.open(\'%s\')">',
             _('Open Web Interface'), url);
     }
