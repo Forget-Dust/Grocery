@@ -16,10 +16,10 @@ DEPS=(build-essential bc gawk zstd flex bison libncurses-dev libelf-dev libssl-d
 	fakeroot dpkg-dev debhelper git)
 NEED=(make gcc dpkg dpkg-deb dpkg-buildpackage fakeroot tar xz curl aria2c
 	bc awk sort grep find cp mv rm nproc)
-ARIA=(aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none
-	--auto-file-renaming=false --max-tries=5 --retry-wait=5
-	--timeout=30 --connect-timeout=15 --lowest-speed-limit=1K
-	--max-file-not-found=3 --min-split-size=4M --console-log-level=warn)
+ARIA=(aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false
+	--max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15
+	--lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false
+	--disable-ipv6 --min-split-size=4M)
 
 # 在 PATH 被 shim 前置之前解析真实路径，防止 wrapper 递归调用自身
 BP="$(command -v dpkg-buildpackage 2>/dev/null || printf '/usr/bin/dpkg-buildpackage')"

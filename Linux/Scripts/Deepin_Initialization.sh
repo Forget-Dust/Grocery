@@ -73,7 +73,7 @@ ${su} sed -i 's/env_reset/env_reset,pwfeedback/g' /etc/sudoers
 ${su} sed -i "/^127.0.0.1.*/a 127.0.0.1\t$(whoami)" /etc/hosts
 ${su} sed -i 's/^#write_enable=YES/write_enable=YES\nlocal_root=\/media\nutf8_filesystem=YES/g' /etc/vsftpd.conf
 ${su} sed -i '2,6d' /etc/default/grub.d/12_deepin_ab_recovery.cfg && ${su} cp -rf /etc/default/grub /etc/default/grub.bak
-${su} sed -i '$a\download="aria2c -c -R -x 16 -s 999 -j 20 --file-allocation=none --check-certificate=false"' /etc/profile
+${su} sed -i '$a\download="aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false --disable-ipv6 --min-split-size=4M"' /etc/profile
 #${su} sed -i 's/^GRUB_THEME=.*/GRUB_THEME=""/g;s/^GRUB_BACKGROUND=.*/GRUB_BACKGROUND=""/g;s/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0\nGRUB_TIMOUT_STYLE=hidden/g' /etc/default/grub
 ${su} sed -i 's/^GRUB_GFXMODE=.*/GRUB_GFXMODE=auto/g;s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="splash quiet loglevel=0 "\nGRUB_CMDLINE_LINUX="zswap.shrinker_enabled=1 zswap.enabled=1 zswap.compressor=lz4hc iwlmvm.power_scheme=1 "/g' /etc/default/grub && ${su} update-grub
 
@@ -113,7 +113,7 @@ ${su} dpkg -l | grep "^rc" | awk '{print $2}' | xargs ${su} apt-get autoremove -
 ${su} sed -i 's/env_reset/env_reset,pwfeedback/g' /etc/sudoers
 ${su} sed -i "/^127.0.0.1.*/a 127.0.0.1\t$(whoami)" /etc/hosts
 ${su} sed -i 's/^#write_enable=YES/write_enable=YES\nlocal_root=\/media\nutf8_filesystem=YES/g' /etc/vsftpd.conf
-${su} sed -i '$a\download="aria2c -c -R -x 16 -s 999 -j 20 --file-allocation=none --check-certificate=false"' /etc/profile
+${su} sed -i '$a\download="aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false --disable-ipv6 --min-split-size=4M"' /etc/profile
 ${su} cp -rf /etc/default/grub /etc/default/grub.bak && ${su} sed -i 's/^GRUB_GFXMODE=.*/GRUB_GFXMODE=auto/g' /etc/default/grub && ${su} update-grub
 
 # 服务 屏蔽&启用
@@ -155,7 +155,7 @@ ${su} dpkg -l | grep "^rc" | awk '{print $2}' | xargs ${su} apt-get autoremove -
 # 配置 修改&优化
 ${su} sed -i 's/env_reset/env_reset,pwfeedback/g' /etc/sudoers
 ${su} sed -i 's/^#write_enable=YES/write_enable=YES\nlocal_root=\/media\nutf8_filesystem=YES/g' /etc/vsftpd.conf
-${su} sed -i '$a\download="aria2c -c -R -x 16 -s 999 -j 20 --file-allocation=none --check-certificate=false"' /etc/profile
+${su} sed -i '$a\download="aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false --disable-ipv6 --min-split-size=4M"' /etc/profile
 
 # 服务 屏蔽&启用
 ${su} systemctl restart ssh vsftpd && ${su} systemctl enable ssh vsftpd

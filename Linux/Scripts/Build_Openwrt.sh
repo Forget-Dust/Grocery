@@ -8,7 +8,7 @@ Init() {
 	Releases_Url="https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases"
 	Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
 	Curl="curl -sfSL --retry 3 --retry-all-errors --retry-delay 5"; Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
-	Download="aria2c -c -R -x 16 -s 999 -j 20 --max-tries=3 --retry-wait=5 --file-allocation=none --check-certificate=false"
+	Download="aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false --disable-ipv6 --min-split-size=4M"
 	Online_Packages="luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-dockerman-zh-cn"
 	Packages=(build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget unzip python3 zstd aria2)
 	Third_Party_List="luci-theme-argon luci-app-quickstart quickstart luci-app-store luci-lib-xterm luci-lib-taskd taskd luci-app-diskman"

@@ -29,10 +29,10 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$SCRIPT" == http* ]]; then
-            aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c \
-              --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30 \
-              --file-allocation=none --allow-overwrite=true --auto-file-renaming=false \
-              -d /tmp -o src "$SCRIPT"
+            aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false \
+              --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 \
+              --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false \
+              --disable-ipv6 --min-split-size=4M -d /tmp -o src "$SCRIPT"
             rm -rf vendor && mkdir vendor
             mime=$(file -b --mime-type /tmp/src); bname=$(basename "$SCRIPT")
             if [[ "$bname" == *.zip ]] || [[ "$mime" == "application/zip" ]]; then unzip -qo /tmp/src -d vendor
@@ -56,7 +56,7 @@ jobs:
           BUILD_OUT_DIR: ${{ steps.p.outputs.out }}
         run: |
           set -euo pipefail
-          cd "$(dirname "$EP")" && export PATH="$PWD:$PATH" && export BUILD_OUT_DIR && mkdir -p "$BUILD_OUT_DIR"
+          cd "$(dirname "$EP")" && export PATH="$PWD:$PATH" && mkdir -p "$BUILD_OUT_DIR"
           RUN="$INTERP"
           if [ -z "$RUN" ]; then
             case "$(basename "$EP")" in

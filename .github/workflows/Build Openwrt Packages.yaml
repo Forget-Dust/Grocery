@@ -48,11 +48,11 @@ jobs:
     name: Parse inputs
     runs-on: ubuntu-latest
     env:
-      # All file downloads use aria2c: multi-connection + resume + HTTP/1.1.
       ARIA_OPTS: >-
-        --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
-        --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
-        --file-allocation=none --allow-overwrite=true --auto-file-renaming=false
+        -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false
+        --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15
+        --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false
+        --disable-ipv6 --min-split-size=4M
     outputs:
       builds: ${{ steps.parse.outputs.builds }}
       content: ${{ steps.parse.outputs.content }}
@@ -76,7 +76,7 @@ jobs:
           FORMATS = ['ipk', 'apk']
           SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
           SDK_PATH = {'x86_64': 'x86/64', 'aarch64_generic': 'armsr/armv8',
-                      'openwrt-24.10': '24.10-SNAPSHOT', 'openwrt-25.12': '25.12-SNAPSHOT'}
+                      'openwrt-24.10': '24.10.8', 'openwrt-25.12': '25.12.7'}
           VER = re.compile(r'[A-Za-z0-9_.-]+')
 
           def choices(raw, values, label):
@@ -190,7 +190,7 @@ jobs:
               f.write('sdk_sources<<EOF\n' + '\n'.join(sources) + '\nEOF\n')
               f.write('tarball_specs<<EOF\n' + '\n'.join(' '.join(s) for s in specs) + '\nEOF\n')
               f.write(f"sdk_key={time.strftime('%Y%m%d', time.gmtime())}-"
-                      f"{hashlib.md5(('|'.join(sources) + '|' + '|'.join(' '.join(s) for s in specs)).encode()).hexdigest()[:8]}\n")
+                      f"{hashlib.md5('|'.join(sources + [' '.join(s) for s in specs]).encode()).hexdigest()[:8]}\n")
           PY
       - name: Prime SDK archives
         id: sdk
@@ -198,36 +198,40 @@ jobs:
         with:
           path: Openwrt/.sdk
           key: sdk-${{ steps.parse.outputs.sdk_key }}
-      - name: Fetch SDK archives
+      - name: Fetch missing assets
         if: ${{ steps.sdk.outputs.cache-hit != 'true' }}
         env:
           SOURCES: ${{ steps.parse.outputs.sdk_sources }}
+          SPECS: ${{ steps.parse.outputs.tarball_specs }}
+          SDK_RELEASE: https://github.com/${{ github.repository }}/releases/download/Fetch_Openwrt_SDK--06205639
         run: |
           set -eu
+          MIRRORS="https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org"
+          clean() { rm -f "$d"/sha256sums "$d"/sums "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2; }
           while read -r id target ver; do
             [ -n "$id" ] || continue
             d="Openwrt/.sdk/$id"; mkdir -p "$d"
             base="releases/$ver/targets/$target"
-            for host in downloads.cdn.openwrt.org downloads.openwrt.org; do
-              rm -f "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2
-              aria2c $ARIA_OPTS -d "$d" -o sha256sums "https://$host/$base/sha256sums" || continue
-              name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
+            for src in "$SDK_RELEASE" $MIRRORS; do
+              clean
+              if [ "$src" = "$SDK_RELEASE" ]; then
+                sums=sums; surl="$SDK_RELEASE/${id}__sums"; pre="$SDK_RELEASE/${id}__"
+              else
+                sums=sha256sums; surl="$src/$base/sha256sums"; pre="$src/$base/"
+              fi
+              timeout 600 aria2c $ARIA_OPTS -d "$d" -o "$sums" "$surl" || continue
+              name=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "$d/$sums")
               [ -n "$name" ] || continue
-              aria2c $ARIA_OPTS -d "$d" -o "$name" "https://$host/$base/$name" || continue
-              grep -F "*$name" "$d/sha256sums" > "$d/sums"
-              echo "$name" > "$d/name"
+              [ "$sums" = sums ] || grep -F "*$name" "$d/sha256sums" > "$d/sums"
+              timeout 600 aria2c $ARIA_OPTS -d "$d" -o "$name" "${pre}${name}" || continue
               (cd "$d" && sha256sum -c sums) || continue
-              echo "SDK $id: $name verified" >> "$GITHUB_STEP_SUMMARY"
+              echo "$name" > "$d/name"
+              rm -f "$d/sha256sums"
+              echo "SDK $id: $name verified ($src)" >> "$GITHUB_STEP_SUMMARY"
               continue 2
             done
             echo "::error::SDK download/verify failed for $id"; exit 1
           done <<< "$SOURCES"
-      - name: Fetch core tarballs
-        if: ${{ steps.sdk.outputs.cache-hit != 'true' }}
-        env:
-          SPECS: ${{ steps.parse.outputs.tarball_specs }}
-        run: |
-          set -eu
           d=Openwrt/.sdk/tarballs; mkdir -p "$d"
           while read -r arch p v; do
             [ -n "$arch" ] || continue
@@ -240,7 +244,7 @@ jobs:
             name=$(make -s -f "$tmp" print VAR=${u}_TARBALL)
             rm -f "$tmp"
             [ -n "$url" ] && [ -n "$name" ] || { echo "::error::cannot resolve tarball for $p $v"; exit 1; }
-            aria2c $ARIA_OPTS -d "$d" -o "$name" "$url"
+            timeout 600 aria2c $ARIA_OPTS -d "$d" -o "$name" "$url"
             echo "$p $v ($arch): $name" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$SPECS"
 
@@ -315,13 +319,11 @@ jobs:
           COMBOS: ${{ matrix.combos }}
           ARCH: ${{ matrix.arch }}
           SDK: ${{ matrix.sdk }}
-          BUILD_ID: ${{ matrix.id }}
         run: |
           set -e
           d="bin/packages/${ARCH}/packages_ci"
           ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           echo "EXT=$ext" >> "$GITHUB_ENV"
-          echo "ARTIFACT=build_${BUILD_ID}_${CONTENT}_${ext}" >> "$GITHUB_ENV"
           i=0
           IFS='|' read -ra CS <<< "$COMBOS"
           for specs in "${CS[@]}"; do
@@ -350,7 +352,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ARTIFACT }}
+          name: build_${{ matrix.id }}_${{ needs.setup.outputs.content }}_${{ env.EXT }}
           path: bin/packages/${{ matrix.arch }}/packages_ci/*.${{ env.EXT }}
           if-no-files-found: ignore
           overwrite: true

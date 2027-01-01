@@ -17,11 +17,10 @@ OUTPUT_PATH="${3:-}"
 RETRIES_COUNT=10
 EXACT_VERSION="${EXACT_VERSION:-}"
 
-# All file downloads go through aria2c (runner images ship aria2 1.37):
-# multi-connection + resume, HTTP/1.1 only, short retryable segments.
-ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
-      --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
-      --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
+ARIA=(aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false
+      --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15
+      --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false
+      --disable-ipv6 --min-split-size=4M)
 FINAL_OUTPUT_PATH=""
 DISK_ID=""
 
