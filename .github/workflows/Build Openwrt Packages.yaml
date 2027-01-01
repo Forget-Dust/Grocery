@@ -51,6 +51,7 @@ jobs:
       builds: ${{ steps.parse.outputs.builds }}
       releases: ${{ steps.parse.outputs.releases }}
       content: ${{ steps.parse.outputs.content }}
+      day: ${{ steps.parse.outputs.day }}
     steps:
       - uses: actions/checkout@v7
       - name: Parse inputs
@@ -63,7 +64,7 @@ jobs:
           RAW_FORMAT: ${{ inputs.format }}
         run: |
           python3 - <<'PY'
-          import json, os, re, urllib.request, itertools
+          import json, os, re, urllib.request, itertools, time
 
           # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
           TARGETS = ['x86_64', 'aarch64_generic']
@@ -168,20 +169,19 @@ jobs:
 
           releases = [{'project': p, 'version': v, 'tag': 'Openwrt_' + p.capitalize()}
                       for p in projects for v in version_map[p]]
-          # One SDK download per (arch, sdk); all selected projects share it.
-          packages = ' '.join('luci-app-' + p for p in projects)
-          combos = list(itertools.product(*(version_map[p] for p in projects)))
-          builds = []
-          for cid, combo in enumerate(combos):
-              specs = ' '.join(f'{p}:{v}' for p, v in zip(projects, combo))
-              for a in targets:
-                  for s in sdks:
-                      builds.append({'id': f'c{cid}_{a}_{s}', 'arch': a, 'sdk': s,
-                                     'specs': specs, 'packages': packages})
+          combos = [' '.join(f'{p}:{v}' for p, v in zip(projects, c))
+                    for c in itertools.product(*(version_map[p] for p in projects))]
+          # One SDK download per (arch, sdk): every version combo is built in
+          # the same container via distinct feed package names (<pkg>-c<i>).
+          packages = ' '.join(f'luci-app-{p}-c{i}' for i in range(len(combos)) for p in projects)
+          builds = [{'id': f'{a}_{s}', 'arch': a, 'sdk': s,
+                     'combos': '|'.join(combos), 'packages': packages}
+                    for a in targets for s in sdks]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
               f.write(f'releases={json.dumps(releases, separators=(",", ":"))}\n')
               f.write(f'content={content}\n')
+              f.write(f"day={time.strftime('%Y%m%d', time.gmtime())}\n")
           PY
 
   build:
@@ -197,14 +197,62 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - name: Set build variables
+      - name: Stage variant feeds
         env:
-          SPECS: ${{ matrix.specs }}
+          COMBOS: ${{ matrix.combos }}
         run: |
-          for spec in $SPECS; do
-            p=${spec%%:*}; v=${spec##*:}
-            sed -i -e "s|^${p^^}_VERSION?=.*|${p^^}_VERSION:=$v|" "Openwrt/luci-app-$p/Makefile"
+          set -e
+          i=0
+          IFS='|' read -ra CS <<< "$COMBOS"
+          for specs in "${CS[@]}"; do
+            for spec in $specs; do
+              p=${spec%%:*}; v=${spec##*:}; a="luci-app-$p-c$i"
+              cp -r "Openwrt/luci-app-$p" "Openwrt/$a"
+              sed -i -e "s|^${p^^}_VERSION?=.*|${p^^}_VERSION:=$v|" \
+                     -e "s|^PKG_NAME:=.*|PKG_NAME:=$a|" \
+                     -e "s|Build/Prepare/luci-app-$p|Build/Prepare/$a|" \
+                     -e "s|Package/luci-app-$p/postinst|Package/$a/postinst|" \
+                     -e "s|define Package/$p\b|define Package/$p-c$i|" \
+                     -e "s|BuildPackage,$p)|BuildPackage,$p-c$i)|" \
+                     -e "s|+$p\b|+$p-c$i|" "Openwrt/$a/Makefile"
+            done
+            i=$((i+1))
           done
+      - name: Restore SDK archive
+        id: sdk
+        uses: actions/cache@v6
+        with:
+          path: Openwrt/.sdk
+          key: sdk-${{ matrix.arch }}-${{ matrix.sdk }}-${{ needs.setup.outputs.day }}
+
+      - name: Prepare SDK
+        env:
+          ARCH: ${{ matrix.arch }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          set -eu
+          d=Openwrt/.sdk; mkdir -p "$d"
+          if [ '${{ steps.sdk.outputs.cache-hit }}' != true ]; then
+            target=$([ "$ARCH" = x86_64 ] && echo x86/64 || echo armsr/armv8)
+            ver=$([ "$SDK" = openwrt-24.10 ] && echo 24.10-SNAPSHOT || echo 25.12-SNAPSHOT)
+            base="https://downloads.openwrt.org/releases/$ver/targets/$target"
+            curl -fsSL --retry 3 --retry-delay 5 --max-time 900 -o "$d/sha256sums" "$base/sha256sums"
+            name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
+            [ -n "$name" ] || { echo "::error::SDK archive missing in sha256sums"; exit 1; }
+            grep -F "*$name" "$d/sha256sums" > "$d/sums" && echo "$name" > "$d/name"
+            curl -fsSL --retry 3 --retry-delay 5 --max-time 1800 -o "$d/$name" "$base/$name"
+            (cd "$d" && sha256sum -c sums)
+          fi
+          ctx="${{ github.workspace }}/../../_actions/sbwml/openwrt-gh-action-sdk/go1.25"
+          cat > "$ctx/setup.sh" <<'EOS'
+          #!/bin/sh
+          set -e
+          name=$(cat /feed/.sdk/name)
+          (cd /feed/.sdk && sha256sum -c sums)
+          tar xf "/feed/.sdk/$name" --strip=1 --no-same-owner -C /builder
+          EOS
+          grep -q 'COPY.*setup.sh' "$ctx/Dockerfile" || echo 'COPY --chmod=0755 setup.sh /builder/setup.sh' >> "$ctx/Dockerfile"
+
       - name: Build packages
         uses: sbwml/openwrt-gh-action-sdk@go1.25
         env:
@@ -216,38 +264,40 @@ jobs:
       - name: Prepare artifacts
         env:
           CONTENT: ${{ needs.setup.outputs.content }}
-          SPECS: ${{ matrix.specs }}
+          COMBOS: ${{ matrix.combos }}
           ARCH: ${{ matrix.arch }}
           SDK: ${{ matrix.sdk }}
           BUILD_ID: ${{ matrix.id }}
         run: |
+          set -e
           d="bin/packages/${ARCH}/packages_ci"
           ext=ipk
           [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           echo "EXT=$ext" >> "$GITHUB_ENV"
           echo "ARTIFACT=build_${BUILD_ID}_${CONTENT}" >> "$GITHUB_ENV"
-          for spec in $SPECS; do
-            p=${spec%%:*}; v=${spec##*:}
-            app="luci-app-$p"
-            f="Openwrt/$app/Makefile"
-            pv="$(sed -n 's/^PKG_VERSION:=//p' "$f" | tr -d ' \r')-r$(sed -n 's/^PKG_RELEASE:=//p' "$f" | tr -d ' \r')"
-            if [ "$CONTENT" = core ]; then
-              rm -f "$d"/"$app"[_-]*."$ext"
-            elif [ "$CONTENT" = luci ]; then
-              rm -f "$d"/"$p"[_-]*."$ext"
-            fi
-            for fn in "$d"/"$app"[_-]*."$ext"; do
-              [ -e "$fn" ] || continue
-              [ "$fn" = "$d/${app}_${pv}.${ext}" ] || mv "$fn" "$d/${app}_${pv}.${ext}"
+          i=0
+          IFS='|' read -ra CS <<< "$COMBOS"
+          for specs in "${CS[@]}"; do
+            for spec in $specs; do
+              p=${spec%%:*}; v=${spec##*:}; a="luci-app-$p-c$i"
+              f="Openwrt/$a/Makefile"
+              pv="$(sed -n 's/^PKG_VERSION:=//p' "$f" | tr -d ' \r')-r$(sed -n 's/^PKG_RELEASE:=//p' "$f" | tr -d ' \r')"
+              if [ "$CONTENT" = core ]; then rm -f "$d"/"$a"[_-]*."$ext"
+              elif [ "$CONTENT" = luci ]; then rm -f "$d"/"$p-c$i"[_-]*."$ext"; fi
+              for fn in "$d"/"$a"[_-]*."$ext"; do
+                [ -e "$fn" ] || continue
+                mv -f "$fn" "$d/luci-app-${p}_${pv}.${ext}"
+              done
+              for fn in "$d"/"$p-c$i"[_-]*."$ext"; do
+                [ -e "$fn" ] || continue
+                case "${fn##*/}" in
+                  *"$v"*) ;;
+                  *) echo "::error::core package ${fn##*/} is not version $v"; exit 1 ;;
+                esac
+                mv -f "$fn" "$d/${p}_V${v}_${ARCH}.${ext}"
+              done
             done
-            for fn in "$d"/"$p"[_-]*."$ext"; do
-              [ -e "$fn" ] || continue
-              case "${fn##*/}" in
-                *"$v"*) ;;
-                *) echo "::error::core package ${fn##*/} is not version $v"; exit 1 ;;
-              esac
-              [ "$fn" = "$d/${p}_V${v}_${ARCH}.${ext}" ] || mv "$fn" "$d/${p}_V${v}_${ARCH}.${ext}"
-            done
+            i=$((i+1))
           done
 
       - name: Upload artifacts
@@ -285,22 +335,25 @@ jobs:
           builds = json.loads(os.environ['BUILDS'])
           proj, ver, content = os.environ['PROJECT'], os.environ['VERSION'], os.environ['CONTENT']
           ext = lambda b: 'ipk' if b['sdk'] == 'openwrt-24.10' else 'apk'
-          specs = lambda b: dict(s.split(':') for s in b['specs'].split())
+          has = lambda b: any(dict(s.split(':') for s in c.split()).get(proj) == ver
+                              for c in b['combos'].split('|'))
           dirs = [(d, next((b for b in builds
                             if d.endswith(f"build_{b['id']}_{content}_{ext(b)}")), None))
                   for d in sorted(glob.glob('dist/build_*'))]
           loose = [f for f in os.listdir('dist') if os.path.isfile('dist/' + f)] if os.path.isdir('dist') else []
           if not dirs and loose:
               e = 'ipk' if any(f.endswith('.ipk') for f in loose) else 'apk'
-              b = next((b for b in builds if ext(b) == e and specs(b).get(proj) == ver), None)
+              b = next((b for b in builds if ext(b) == e and has(b)), None)
               dirs = [('dist', b)]
           for d, b in dirs:
-              if not b or specs(b).get(proj) != ver:
+              if not b or not has(b):
                   continue
               with zipfile.ZipFile(f"V{ver}_{proj}_{b['arch']}.zip", 'a') as z:
                   for f in sorted(os.listdir(d)):
                       p = os.path.join(d, f)
-                      if os.path.isfile(p) and (f.startswith(proj + '_') or f.startswith('luci-app-' + proj + '_')):
+                      core = f"{proj}_V{ver}_{b['arch']}.{ext(b)}"
+                      luci = f'luci-app-{proj}_'
+                      if os.path.isfile(p) and (f == core or f.startswith(luci)):
                           z.write(p, f)
           PY
       - name: Upload to release

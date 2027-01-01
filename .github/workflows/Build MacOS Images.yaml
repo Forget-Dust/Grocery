@@ -80,18 +80,31 @@ jobs:
           esac
           IFS=':' read -r BOARD_ID MODEL VERSION_NAME <<< "$INFO"
           script -q /dev/null python3 macrecovery.py -b "$BOARD_ID" -m "$MODEL" -os latest download
-          BASE="com.apple.recovery.boot/BaseSystem.dmg"
+          BOOT="com.apple.recovery.boot"
+          NAME="macOS_${VERSION_NAME}_Recovery"
+          BASE=$(find "$BOOT" -name '*.dmg' | head -1)
+          [ -n "$BASE" ] || { echo "::error::no recovery dmg downloaded"; exit 1; }
           if [ "$IMAGE_FORMAT" = dmg ]; then
-            OUT="macOS_${VERSION_NAME}_Recovery.dmg"
+            OUT="$NAME.dmg"
             mv -f "$BASE" "$OUT"
-            echo "Recovery DMG: $(stat -f%z "$OUT") bytes" >> "$GITHUB_STEP_SUMMARY"
           else
-            OUT="macOS_${VERSION_NAME}_Recovery.iso"
+            OUT="$NAME.iso"
             sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
               -o "$OUT" "$BASE"
+            rm -f "$BASE"
           fi
+          for f in "$BOOT"/*; do
+            [ -e "$f" ] || continue
+            mv -f "$f" "$NAME.${f##*.}"
+          done
+          echo "Recovery image: $(stat -f%z "$OUT") bytes" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           path: 'macOS_*.${{ inputs.image_format }}'
+          retention-days: 15
+          archive: false
+      - uses: actions/upload-artifact@v7
+        with:
+          path: 'macOS_*.chunklist'
           retention-days: 15
           archive: false
