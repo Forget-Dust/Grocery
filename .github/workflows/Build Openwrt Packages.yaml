@@ -47,9 +47,14 @@ jobs:
   setup:
     name: Parse inputs
     runs-on: ubuntu-latest
+    env:
+      # All file downloads use aria2c: multi-connection + resume + HTTP/1.1.
+      ARIA_OPTS: >-
+        --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
+        --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
+        --file-allocation=none --allow-overwrite=true --auto-file-renaming=false
     outputs:
       builds: ${{ steps.parse.outputs.builds }}
-      releases: ${{ steps.parse.outputs.releases }}
       content: ${{ steps.parse.outputs.content }}
       sdk_key: ${{ steps.parse.outputs.sdk_key }}
     steps:
@@ -96,8 +101,7 @@ jobs:
                                          open(mf).read(), re.M))
                   if 'VERSION' in vals:
                       defaults[p] = vals['VERSION']
-                      if 'REPO' in vals:
-                          repos[p] = vals['REPO']
+                      repos[p] = vals.get('REPO', '')
               return defaults, repos
 
           DEFAULTS, REPOS = discover()
@@ -169,8 +173,6 @@ jobs:
               raise SystemExit(f'invalid content: {content}, choose from all, luci, core')
           sdks = [SDK_FOR_FORMAT[x] for x in choices(os.environ['RAW_FORMAT'], FORMATS, 'format')]
 
-          releases = [{'project': p, 'version': v, 'tag': 'Openwrt_' + p.capitalize()}
-                      for p in projects for v in version_map[p]]
           combos = [' '.join(f'{p}:{v}' for p, v in zip(projects, c))
                     for c in itertools.product(*(version_map[p] for p in projects))]
           # One SDK download per (arch, sdk): every version combo is built in
@@ -180,12 +182,10 @@ jobs:
                      'combos': '|'.join(combos), 'packages': packages}
                     for a in targets for s in sdks]
           sources = [f"{b['id']} {SDK_PATH[b['arch']]} {SDK_PATH[b['sdk']]}" for b in builds]
-          specs = sorted({(b['arch'], p, v) for b in builds
-                          for c in b['combos'].split('|')
+          specs = sorted({(a, p, v) for a in targets for c in combos
                           for p, v in dict(s.split(':') for s in c.split()).items()})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
-              f.write(f'releases={json.dumps(releases, separators=(",", ":"))}\n')
               f.write(f'content={content}\n')
               f.write('sdk_sources<<EOF\n' + '\n'.join(sources) + '\nEOF\n')
               f.write('tarball_specs<<EOF\n' + '\n'.join(' '.join(s) for s in specs) + '\nEOF\n')
@@ -204,21 +204,16 @@ jobs:
           SOURCES: ${{ steps.parse.outputs.sdk_sources }}
         run: |
           set -eu
-          # All file downloads go through aria2c: multi-connection + resume,
-          # HTTP/1.1 only (no HTTP/2 stream errors), runner images ship aria2 1.37.
-          ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
-                --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
-                --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
           while read -r id target ver; do
             [ -n "$id" ] || continue
             d="Openwrt/.sdk/$id"; mkdir -p "$d"
             base="releases/$ver/targets/$target"
             for host in downloads.cdn.openwrt.org downloads.openwrt.org; do
               rm -f "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2
-              "${ARIA[@]}" -d "$d" -o sha256sums "https://$host/$base/sha256sums" || continue
+              aria2c $ARIA_OPTS -d "$d" -o sha256sums "https://$host/$base/sha256sums" || continue
               name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
               [ -n "$name" ] || continue
-              "${ARIA[@]}" -d "$d" -o "$name" "https://$host/$base/$name" || continue
+              aria2c $ARIA_OPTS -d "$d" -o "$name" "https://$host/$base/$name" || continue
               grep -F "*$name" "$d/sha256sums" > "$d/sums"
               echo "$name" > "$d/name"
               (cd "$d" && sha256sum -c sums) || continue
@@ -233,9 +228,6 @@ jobs:
           SPECS: ${{ steps.parse.outputs.tarball_specs }}
         run: |
           set -eu
-          ARIA=(aria2c --console-log-level=warn --summary-interval=0 -x 4 -s 4 -k 1M -c
-                --max-tries=5 --retry-wait=5 --timeout=60 --connect-timeout=30
-                --file-allocation=none --allow-overwrite=true --auto-file-renaming=false)
           d=Openwrt/.sdk/tarballs; mkdir -p "$d"
           while read -r arch p v; do
             [ -n "$arch" ] || continue
@@ -248,7 +240,7 @@ jobs:
             name=$(make -s -f "$tmp" print VAR=${u}_TARBALL)
             rm -f "$tmp"
             [ -n "$url" ] && [ -n "$name" ] || { echo "::error::cannot resolve tarball for $p $v"; exit 1; }
-            "${ARIA[@]}" -d "$d" -o "$name" "$url"
+            aria2c $ARIA_OPTS -d "$d" -o "$name" "$url"
             echo "$p $v ($arch): $name" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$SPECS"
 
@@ -329,14 +321,14 @@ jobs:
           d="bin/packages/${ARCH}/packages_ci"
           ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           echo "EXT=$ext" >> "$GITHUB_ENV"
-          echo "ARTIFACT=build_${BUILD_ID}_${CONTENT}" >> "$GITHUB_ENV"
+          echo "ARTIFACT=build_${BUILD_ID}_${CONTENT}_${ext}" >> "$GITHUB_ENV"
           i=0
           IFS='|' read -ra CS <<< "$COMBOS"
           for specs in "${CS[@]}"; do
             for spec in $specs; do
               p=${spec%%:*}; v=${spec##*:}; a="luci-app-$p-c$i"
               f="Openwrt/$a/Makefile"
-              pv="$(sed -n 's/^PKG_VERSION:=//p' "$f" | tr -d ' \r')-r$(sed -n 's/^PKG_RELEASE:=//p' "$f" | tr -d ' \r')"
+              pv=$(awk -F:= '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v"-r"r}' "$f")
               if [ "$CONTENT" = core ]; then rm -f "$d"/"$a"[_-]*."$ext"
               elif [ "$CONTENT" = luci ]; then rm -f "$d"/"$p-c$i"[_-]*."$ext"; fi
               for fn in "$d"/"$a"[_-]*."$ext"; do
@@ -358,22 +350,18 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.ARTIFACT }}_${{ env.EXT }}
+          name: ${{ env.ARTIFACT }}
           path: bin/packages/${{ matrix.arch }}/packages_ci/*.${{ env.EXT }}
           if-no-files-found: ignore
           overwrite: true
 
   release:
-    name: Publish ${{ matrix.project }} V${{ matrix.version }}
+    name: Publish packages
     needs: [setup, build]
     if: ${{ inputs.publish }}
     concurrency:
-      group: release-openwrt-${{ matrix.project }}
+      group: release-openwrt
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.setup.outputs.releases) }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -381,41 +369,42 @@ jobs:
       - name: Create release archives
         env:
           BUILDS: ${{ needs.setup.outputs.builds }}
-          PROJECT: ${{ matrix.project }}
-          VERSION: ${{ matrix.version }}
           CONTENT: ${{ needs.setup.outputs.content }}
         run: |
           python3 - <<'PY'
           import glob, json, os, zipfile
           builds = json.loads(os.environ['BUILDS'])
-          proj, ver, content = os.environ['PROJECT'], os.environ['VERSION'], os.environ['CONTENT']
+          content = os.environ['CONTENT']
           ext = lambda b: 'ipk' if b['sdk'] == 'openwrt-24.10' else 'apk'
-          has = lambda b: any(dict(s.split(':') for s in c.split()).get(proj) == ver
-                              for c in b['combos'].split('|'))
+          specs = sorted({(p, v) for b in builds for c in b['combos'].split('|')
+                          for p, v in dict(s.split(':') for s in c.split()).items()})
+          has = lambda b, p, v: any(dict(s.split(':') for s in c.split()).get(p) == v
+                                    for c in b['combos'].split('|'))
           dirs = [(d, next((b for b in builds
                             if d.endswith(f"build_{b['id']}_{content}_{ext(b)}")), None))
                   for d in sorted(glob.glob('dist/build_*'))]
-          loose = [f for f in os.listdir('dist') if os.path.isfile('dist/' + f)] if os.path.isdir('dist') else []
-          if not dirs and loose:
-              e = 'ipk' if any(f.endswith('.ipk') for f in loose) else 'apk'
-              b = next((b for b in builds if ext(b) == e and has(b)), None)
-              dirs = [('dist', b)]
-          for d, b in dirs:
-              if not b or not has(b):
-                  continue
-              with zipfile.ZipFile(f"V{ver}_{proj}_{b['arch']}.zip", 'a') as z:
-                  for f in sorted(os.listdir(d)):
-                      p = os.path.join(d, f)
-                      core = f"{proj}_V{ver}_{b['arch']}.{ext(b)}"
-                      luci = f'luci-app-{proj}_'
-                      if os.path.isfile(p) and (f == core or f.startswith(luci)):
-                          z.write(p, f)
+          loose = [f for f in os.listdir('dist') if os.path.isfile('dist/' + f)]
+          for proj, ver in specs:
+              group = dirs
+              if not group and loose:
+                  e = 'ipk' if any(f.endswith('.ipk') for f in loose) else 'apk'
+                  b = next((b for b in builds if ext(b) == e and has(b, proj, ver)), None)
+                  group = [('dist', b)]
+              for d, b in group:
+                  if not b or not has(b, proj, ver):
+                      continue
+                  with zipfile.ZipFile(f"V{ver}_{proj}_{b['arch']}.zip", 'a') as z:
+                      for f in sorted(os.listdir(d)):
+                          p = os.path.join(d, f)
+                          if os.path.isfile(p) and (f == f"{proj}_V{ver}_{b['arch']}.{ext(b)}"
+                                                    or f.startswith(f'luci-app-{proj}_')):
+                              z.write(p, f)
           PY
       - name: Upload to release
-        if: ${{ hashFiles(format('V{0}_{1}_*.zip', matrix.version, matrix.project)) != '' }}
+        if: ${{ hashFiles('V*_*.zip') != '' }}
         uses: ncipollo/release-action@v1
         with:
-          tag: ${{ matrix.tag }}
-          name: ${{ matrix.tag }}
+          tag: Openwrt_Packages
+          name: Openwrt_Packages
           allowUpdates: true
-          artifacts: V${{ matrix.version }}_${{ matrix.project }}_*.zip
+          artifacts: V*_*.zip

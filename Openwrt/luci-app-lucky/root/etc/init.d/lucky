@@ -29,11 +29,14 @@ verify_conf() {
 
 start_service() {
 	local enabled port safeurl delay uptime wan use_v3=0
-	enabled=$(uci -q get $CONF.$CONF.enabled ) || enabled="0"
-	port=$(uci -q get $CONF.$CONF.port ) || port="16601"
-	safeurl=$(uci -q get $CONF.$CONF.safe ) || safeurl=""
-	delay=$(uci -q get $CONF.$CONF.delay ) || delay="5"
-	wan=$(uci -q get $CONF.$CONF.allowwan ) || wan=""
+	CONFDIR=$(uci -q get $CONF.main.configdir) || CONFDIR="/etc/lucky"
+	[ -n "$CONFDIR" ] || CONFDIR="/etc/lucky"
+	enabled=$(uci -q get $CONF.main.enabled ) || enabled="0"
+	port=$(uci -q get $CONF.main.port ) || port="16601"
+	safeurl=$(uci -q get $CONF.main.safe_path ) || safeurl=""
+	safeurl=$(printf '%s' "$safeurl" | sed 's|^/*||;s|/*$||')
+	delay=$(uci -q get $CONF.main.delay ) || delay="5"
+	wan=$(uci -q get $CONF.main.allowwan ) || wan=""
 	case "x$wan" in x1) wan="true" ;; x0) wan="false" ;; *) wan="" ;; esac
 	[ "x$enabled" = "x1" ] || return 1
 	read uptime < /proc/uptime

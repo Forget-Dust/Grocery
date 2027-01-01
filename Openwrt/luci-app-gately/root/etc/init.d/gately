@@ -21,6 +21,7 @@ start_service() {
 	config_get enabled main enabled "1"
 	config_get port main port "16680"
 	config_get safe_path main safe_path ""
+	safe_path=$(printf '%s' "$safe_path" | sed 's|^/*||;s|/*$||')
 	config_get configdir main configdir "$CONFDIR"
 	config_get delay main delay "5"
 	[ "x$enabled" = "x1" ] || { LOG "gately disabled by uci, skip"; return 1; }

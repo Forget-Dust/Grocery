@@ -25,6 +25,7 @@ const zh = {
     'ResetUser': '重置用户密码',
     'Reset account and password to initial values': '重置帐号和密码为初始值',
     'Set an installation access path, eg:admin': '设置一个安装访问路径，如：admin',
+    'Safe entrance must not start with /': '安全入口不要带 /，直接填路径名',
     'Restart': '重启',
     'Stop': '停止',
     'Allow Internet Access': '外网访问',
@@ -71,21 +72,21 @@ function refreshStatus() {
     return checkProcess().then(function(info) {
         const el = document.getElementById('service_status');
         if (el) el.innerHTML = renderStatus(info,
-            uci.get('lucky', 'lucky', 'port') || '16601',
-            uci.get('lucky', 'lucky', 'safe') || '');
+            uci.get('lucky', 'main', 'port') || '16601',
+            uci.get('lucky', 'main', 'safe_path') || '');
     }).catch(function(err) { console.error('Poll error:', err); });
 }
 
 function layoutBasic(node) {
-    const row = node.querySelector('#cbi-lucky-lucky-_newpassword');
+    const row = node.querySelector('#cbi-lucky-main-_newpassword');
     if (!row) return;
     const box = row.parentNode, sec = box.parentNode;
     if (!document.getElementById('lucky-basic-mobile'))
         document.head.appendChild(E('style', { id: 'lucky-basic-mobile' },
             '@media (max-width:700px){' +
-            '#cbi-lucky-lucky:not(.cbi-section){grid-template-columns:minmax(0,1fr)!important}' +
-            '#cbi-lucky-lucky:not(.cbi-section)>.cbi-value{grid-row:auto!important;grid-column:auto!important}' +
-            '#cbi-lucky-lucky:not(.cbi-section) .cbi-value-title{white-space:nowrap;flex:0 0 auto!important}}'));
+            '#cbi-lucky-main:not(.cbi-section){grid-template-columns:minmax(0,1fr)!important}' +
+            '#cbi-lucky-main:not(.cbi-section)>.cbi-value{grid-row:auto!important;grid-column:auto!important}' +
+            '#cbi-lucky-main:not(.cbi-section) .cbi-value-title{white-space:nowrap;flex:0 0 auto!important}}'));
     const bar = node.querySelector('#lucky_service');
     if (bar) sec.insertBefore(bar, sec.firstChild);
     if (sec.classList.contains('cbi-section')) {
@@ -97,7 +98,7 @@ function layoutBasic(node) {
     box.style.gap = '0 ' + secPad;
     box.style.padding = '0';
     const slots = [['enabled', 1, 1], ['allowwan', 1, 2], ['port', 2, 1],
-                   ['configdir', 2, 2], ['safe', 3, 1], ['_newpassword', 3, 2]];
+                   ['configdir', 2, 2], ['safe_path', 3, 1], ['_newpassword', 3, 2]];
     for (const el of box.children) {
         el.style.display = 'flex';
         el.style.alignItems = 'center';
@@ -128,13 +129,13 @@ function layoutBasic(node) {
             const desc = field.querySelector('.cbi-value-description');
             if (desc) { desc.style.flex = '1 1 auto'; desc.style.minWidth = '0'; }
         }
-        const slot = slots.find(x => el.id === 'cbi-lucky-lucky-' + x[0]);
+        const slot = slots.find(x => el.id === 'cbi-lucky-main-' + x[0]);
         if (slot) { el.style.gridRow = slot[1]; el.style.gridColumn = slot[2]; }
     }
 }
 
 function hoist(node, n) {
-    const row = node.querySelector('#cbi-lucky-lucky-_newpassword');
+    const row = node.querySelector('#cbi-lucky-main-_newpassword');
     if (!row) return;
     if (!actions) actions = document.querySelector('.cbi-page-actions');
     if (!actions) { if (n > 0) setTimeout(() => hoist(node, n - 1), 100); return; }
@@ -170,7 +171,7 @@ return view.extend({
             bar.addEventListener('click', handleAction);
             return bar;
         };
-        s = m.section(form.NamedSection, 'lucky', 'lucky');
+        s = m.section(form.NamedSection, 'main', 'lucky');
         s.title = _('Basic Settings');
         o = s.option(form.Flag, 'enabled', _('Enable'));
         o.default = o.enabled;
@@ -191,7 +192,12 @@ return view.extend({
             if (value && value.charAt(0) !== '/') return _('Config directory must be an absolute path');
             return true;
         };
-        s.option(form.Value, 'safe', _('Safe entrance'), _('Set an installation access path, eg:admin'));
+        o = s.option(form.Value, 'safe_path', _('Safe entrance'), _('Set an installation access path, eg:admin'));
+        o.rmempty = true;
+        o.validate = function(section_id, value) {
+            if (value && value.charAt(0) === '/') return _('Safe entrance must not start with /');
+            return true;
+        };
         if (parseInt(luckyVersion, 10) >= 3) {
             o = s.option(form.Flag, 'allowwan', _('Allow Internet Access'),
                     _('WAN switch for the admin panel (core v3+ only)'));
@@ -203,7 +209,7 @@ return view.extend({
         o.inputstyle = 'apply';
         o.onclick = async function() {
             const res = await L.resolveDefault(fs.exec('/usr/bin/lucky',
-                ['-rResetUser', '-cd', uci.get('lucky', 'lucky', 'configdir') || '/etc/lucky']), {});
+                ['-rResetUser', '-cd', uci.get('lucky', 'main', 'configdir') || '/etc/lucky']), {});
             if (res.code === 0)
                 alert(_('SUCCESS:') + '\n' + _('Username and password reset successfully to 666'));
         };
