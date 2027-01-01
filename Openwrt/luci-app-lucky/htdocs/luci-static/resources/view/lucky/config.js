@@ -153,7 +153,7 @@ function hoist(node, n) {
 return view.extend({
     load: async function() {
         const [, info] = await Promise.all([uci.load('lucky'), L.resolveDefault(getLuckyInfo(), {})]);
-        luckyVersion = info.Version || 'Unknown';
+        luckyVersion = info.Version || info.version || 'Unknown';
     },
     render: function() {
         let s, o;
