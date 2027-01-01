@@ -83,9 +83,8 @@ jobs:
           BASE="com.apple.recovery.boot/BaseSystem.dmg"
           if [ "$IMAGE_FORMAT" = dmg ]; then
             OUT="macOS_${VERSION_NAME}_Recovery.dmg"
-            hdiutil convert -quiet "$BASE" -format UDRW -o recovery_rw.dmg
-            sudo hdiutil resize -size min recovery_rw.dmg
-            mv -f recovery_rw.dmg "$OUT"
+            mv -f "$BASE" "$OUT"
+            echo "Recovery DMG: $(stat -f%z "$OUT") bytes" >> "$GITHUB_STEP_SUMMARY"
           else
             OUT="macOS_${VERSION_NAME}_Recovery.iso"
             sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
