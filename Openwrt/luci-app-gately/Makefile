@@ -47,7 +47,8 @@ endef
 define Package/luci-app-gately/postinst
 [ -n "$${IPKG_INSTROOT}" ] || {
 	rm -f /tmp/luci-indexcache.*; rm -rf /tmp/luci-modulecache/
-	/etc/init.d/rpcd reload 2>/dev/null
+	chmod 644 /usr/share/rpcd/ucode/luci.gately
+	/etc/init.d/rpcd restart 2>/dev/null
 	CONFDIR=/etc/gately
 	if [ -x /etc/init.d/gately ] && [ -f "$$CONFDIR/gately.json" ]; then
 		port=$$(jsonfilter -i "$$CONFDIR/gately.json" -e '@.listen' 2>/dev/null | sed 's/.*://')
