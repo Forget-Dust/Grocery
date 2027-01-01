@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       script:      { required: true }
-      interpreter: { required: false, default: '' }
-      sudo:        { required: false, default: 'auto' }
+      interpreter: { default: '' }
+      sudo:        { default: 'auto' }
       allow_overwrite: { type: boolean, default: true }
       release:     { type: boolean, default: true }
 
@@ -77,19 +77,45 @@ jobs:
           echo "▶ ${SUDO:+$SUDO }$RUN $(basename "$EP")"
           ${SUDO:-} "$RUN" "$(basename "$EP")"
 
-      - name: Upload
+      - name: Inspect artifacts
+        id: o
+        env:
+          OUT: ${{ steps.p.outputs.out }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find "$OUT" -type f -not -path '*/.*' -printf '%P\n' | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::no artifacts in $OUT"; exit 1; }
+          echo "count=${#files[@]}" >> "$GITHUB_OUTPUT"
+          echo "single=$OUT/${files[0]}" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Artifacts'
+            echo '| File | Size |'
+            echo '| --- | --- |'
+            for f in "${files[@]}"; do
+              printf '| `%s` | %s |\n' "${f//|/\\|}" "$(du -h "$OUT/$f" | cut -f1)"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload single artifact
+        if: ${{ steps.o.outputs.count == '1' }}
         uses: actions/upload-artifact@v7
         with:
-          name: out
+          path: ${{ steps.o.outputs.single }}
+          archive: false
+
+      - name: Upload artifacts
+        if: ${{ steps.o.outputs.count != '1' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.p.outputs.tag }}
           path: ${{ steps.p.outputs.out }}/**/*
-          if-no-files-found: error
 
       - name: Clean
         if: ${{ inputs.allow_overwrite && inputs.release }}
         env:
           TAG:      ${{ steps.p.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
-        run: git push --delete origin "$TAG" 2>/dev/null || true && gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+        run: gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
 
       - name: Release
         if: ${{ inputs.release }}

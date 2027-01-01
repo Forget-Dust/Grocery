@@ -5,7 +5,6 @@ on:
     inputs:
       build_type:
         description: "Build content: full installer, recovery image, or both."
-        required: true
         default: 'Installer'
         type: choice
         options:
@@ -14,7 +13,6 @@ on:
           - 'Both'
       macos_version:
         description: "macOS version or codename."
-        required: true
         default: 'Tahoe'
         type: choice
         options:
@@ -26,7 +24,6 @@ on:
           - 'Big Sur'
       image_format:
         description: "iso for VMs, dmg for USB (applies to both installer and recovery)."
-        required: true
         default: 'iso'
         type: choice
         options:
@@ -34,13 +31,12 @@ on:
           - 'dmg'
       exact_version:
         description: "Installer only: exact version, e.g. 26.6.2. Empty = latest."
-        required: false
         default: ''
         type: string
 
 jobs:
   build-installer:
-    if: ${{ inputs.build_type == 'Installer' || inputs.build_type == 'Both' }}
+    if: ${{ inputs.build_type != 'Recovery' }}
     runs-on: macos-15-intel
     timeout-minutes: 80
     steps:
@@ -48,7 +44,6 @@ jobs:
       - name: Free disk space
         run: |
           sudo rm -rf /Applications/Xcode*.app ~/Library/Developer/CoreSimulator /Library/Developer/CoreSimulator/Volumes ~/Library/Developer/Xcode/DerivedData 2>/dev/null || true
-          df -h .
       - name: Create macOS image
         env:
           MACOS_VERSION: ${{ inputs.macos_version }}
@@ -57,16 +52,12 @@ jobs:
         run: bash .github/bin/Mkmaciso "$MACOS_VERSION" "$IMAGE_FORMAT"
       - uses: actions/upload-artifact@v7
         with:
-          name: macOS-Installer
-          path: |
-            *.iso
-            *.dmg.img
-          compression-level: 0
+          path: 'macOS_*.${{ inputs.image_format }}'
           retention-days: 15
           archive: false
 
   build-recovery:
-    if: ${{ inputs.build_type == 'Recovery' || inputs.build_type == 'Both' }}
+    if: ${{ inputs.build_type != 'Installer' }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -91,19 +82,17 @@ jobs:
           script -q /dev/null python3 macrecovery.py -b "$BOARD_ID" -m "$MODEL" -os latest download
           BASE="com.apple.recovery.boot/BaseSystem.dmg"
           if [ "$IMAGE_FORMAT" = dmg ]; then
-            OUT="macOS_${VERSION_NAME}_Recovery.dmg.img"
+            OUT="macOS_${VERSION_NAME}_Recovery.dmg"
             hdiutil convert -quiet "$BASE" -format UDRW -o recovery_rw.dmg
+            sudo hdiutil resize -size min recovery_rw.dmg
             mv -f recovery_rw.dmg "$OUT"
           else
             OUT="macOS_${VERSION_NAME}_Recovery.iso"
             sudo hdiutil makehybrid -hfs -udf -default-volume-name "${VERSION_NAME}_Recovery" \
               -o "$OUT" "$BASE"
           fi
-          zip -j -0 "${OUT}.zip" "$OUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: macOS-Recovery
-          path: '*.zip'
-          compression-level: 0
+          path: 'macOS_*.${{ inputs.image_format }}'
           retention-days: 15
           archive: false

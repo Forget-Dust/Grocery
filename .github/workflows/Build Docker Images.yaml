@@ -18,7 +18,6 @@ on:
         default: false
       registry_token:
         description: "Push credential: GITHUB_TOKEN (package must grant this repo) or CR_PAT (classic PAT with write:packages)"
-        required: true
         default: 'GITHUB_TOKEN'
         type: choice
         options:

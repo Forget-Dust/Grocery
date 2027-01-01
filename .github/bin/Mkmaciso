@@ -594,10 +594,6 @@ create_iso_dmg_10_7_10_8() {
         # Create DMG with GUID Partition Table from mounted InstallESD.dmg
         sudo hdiutil create -quiet -layout GPTSPUD -format UDRW -ov -volname "$volume_name" -srcdir "$WORK_DIR/InstallESD_mnt" "$FINAL_OUTPUT_PATH"
 
-        # Append .img extension
-        mv -f "$FINAL_OUTPUT_PATH" "${FINAL_OUTPUT_PATH}.img"
-        FINAL_OUTPUT_PATH="${FINAL_OUTPUT_PATH}.img"
-
         # Unmount
         sync && detach_disk "$WORK_DIR/InstallESD_mnt"
 
@@ -730,7 +726,7 @@ create_dmg_10_9_to_10_12_alt_method() {
     # Extract the exact version number and append it to the file name
     local exact_version_number
     exact_version_number=$(defaults read "$WORK_DIR/installer_mnt/System/Library/CoreServices/SystemVersion" ProductVersion)
-    FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg.img"
+    FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg"
 
 	sync && sleep 5
 
@@ -790,7 +786,7 @@ create_iso_dmg_10_15_alt_method() {
     local exact_version_number
     exact_version_number=$(defaults read "$WORK_DIR/BaseSystem_mnt/System/Library/CoreServices/SystemVersion" ProductVersion)
     if [ "$IMAGE_FORMAT" == "dmg" ]; then
-        FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg.img"
+        FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg"
     else
         FINAL_OUTPUT_PATH="${output_file%.iso}_$exact_version_number.iso"
     fi
@@ -1001,7 +997,7 @@ create_dmg_10_10_and_later() {
     # Extract the exact version number and append it to the file name
     local exact_version_number
     exact_version_number=$(defaults read "/Volumes/$(get_installer_app_name "$version_num")/System/Library/CoreServices/SystemVersion" ProductVersion)
-    FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg.img"
+    FINAL_OUTPUT_PATH="${output_file%.dmg}_$exact_version_number.dmg"
 
     # Unmount
     detach_disk "$DISK_ID" && DISK_ID=""

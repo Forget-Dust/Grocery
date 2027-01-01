@@ -5,17 +5,14 @@ on:
     inputs:
       project:
         description: 'Projects to build (manual input): all (every discovered project), or comma/semicolon separated names'
-        required: true
         default: all
         type: string
       version:
         description: 'Core versions, comma/semicolon separated. Bare value applies to selected projects; <project>:<version> sets each separately; empty uses each Makefile default.'
-        required: true
         default: 'latest'
         type: string
       arch:
         description: 'SDK target: all (both), x86_64, or aarch64_generic'
-        required: true
         default: all
         type: choice
         options:
@@ -24,7 +21,6 @@ on:
           - aarch64_generic
       content:
         description: 'Build content: all (core + LuCI app), luci (LuCI app only), core (core only)'
-        required: true
         default: all
         type: choice
         options:
@@ -33,7 +29,6 @@ on:
           - core
       format:
         description: 'Package format: all (both), ipk, or apk'
-        required: true
         default: all
         type: choice
         options:
@@ -73,7 +68,6 @@ jobs:
           # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
           TARGETS = ['x86_64', 'aarch64_generic']
           FORMATS = ['ipk', 'apk']
-          # Both tags resolve to rolling SNAPSHOT toolchains; see patched setup.sh.
           SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
           VER = re.compile(r'[A-Za-z0-9_.-]+')
 
@@ -175,11 +169,11 @@ jobs:
           releases = [{'project': p, 'version': v, 'tag': 'Openwrt_' + p.capitalize()}
                       for p in projects for v in version_map[p]]
           # One SDK download per (arch, sdk); all selected projects share it.
+          packages = ' '.join('luci-app-' + p for p in projects)
           combos = list(itertools.product(*(version_map[p] for p in projects)))
           builds = []
           for cid, combo in enumerate(combos):
               specs = ' '.join(f'{p}:{v}' for p, v in zip(projects, combo))
-              packages = ' '.join('luci-app-' + p for p in projects)
               for a in targets:
                   for s in sdks:
                       builds.append({'id': f'c{cid}_{a}_{s}', 'arch': a, 'sdk': s,
@@ -203,26 +197,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
-      - name: Stage packages for SDK
+      - name: Set build variables
         env:
           SPECS: ${{ matrix.specs }}
         run: |
           for spec in $SPECS; do
             p=${spec%%:*}; v=${spec##*:}
-            prefix=$(printf '%s' "$p" | tr '[:lower:]' '[:upper:]')
-            sed -i -e "s|^${prefix}_VERSION?=.*|${prefix}_VERSION:=$v|" "Openwrt/luci-app-$p/Makefile"
-            cp -r "Openwrt/luci-app-$p" .
+            sed -i -e "s|^${p^^}_VERSION?=.*|${p^^}_VERSION:=$v|" "Openwrt/luci-app-$p/Makefile"
           done
-      - name: Patch SDK setup.sh
-        run: |
-          act="${{ github.workspace }}/../../_actions/sbwml/openwrt-gh-action-sdk/go1.25"
-          cp .github/bin/openwrt-sdk-setup.sh "$act/setup.sh"
-          grep -q '/builder/setup.sh' "$act/Dockerfile" || \
-            printf 'COPY --chmod=0755 setup.sh /builder/setup.sh\n' >> "$act/Dockerfile"
       - name: Build packages
         uses: sbwml/openwrt-gh-action-sdk@go1.25
         env:
           ARCH: ${{ matrix.arch }}-${{ matrix.sdk }}
+          FEED_DIR: ${{ github.workspace }}/Openwrt
           FEEDNAME: packages_ci
           PACKAGES: ${{ matrix.packages }}
 
@@ -274,7 +261,7 @@ jobs:
   release:
     name: Publish ${{ matrix.project }} V${{ matrix.version }}
     needs: [setup, build]
-    if: ${{ needs.setup.result == 'success' && needs.build.result == 'success' && inputs.publish }}
+    if: ${{ inputs.publish }}
     concurrency:
       group: release-openwrt-${{ matrix.project }}
     runs-on: ubuntu-latest
