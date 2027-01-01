@@ -51,7 +51,7 @@ jobs:
       builds: ${{ steps.parse.outputs.builds }}
       releases: ${{ steps.parse.outputs.releases }}
       content: ${{ steps.parse.outputs.content }}
-      day: ${{ steps.parse.outputs.day }}
+      sdk_key: ${{ steps.parse.outputs.sdk_key }}
     steps:
       - uses: actions/checkout@v7
       - name: Parse inputs
@@ -64,12 +64,14 @@ jobs:
           RAW_FORMAT: ${{ inputs.format }}
         run: |
           python3 - <<'PY'
-          import json, os, re, urllib.request, itertools, time
+          import json, os, re, urllib.request, itertools, time, hashlib
 
           # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
           TARGETS = ['x86_64', 'aarch64_generic']
           FORMATS = ['ipk', 'apk']
           SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
+          SDK_PATH = {'x86_64': 'x86/64', 'aarch64_generic': 'armsr/armv8',
+                      'openwrt-24.10': '24.10-SNAPSHOT', 'openwrt-25.12': '25.12-SNAPSHOT'}
           VER = re.compile(r'[A-Za-z0-9_.-]+')
 
           def choices(raw, values, label):
@@ -177,12 +179,46 @@ jobs:
           builds = [{'id': f'{a}_{s}', 'arch': a, 'sdk': s,
                      'combos': '|'.join(combos), 'packages': packages}
                     for a in targets for s in sdks]
+          sources = [f"{b['id']} {SDK_PATH[b['arch']]} {SDK_PATH[b['sdk']]}" for b in builds]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
               f.write(f'releases={json.dumps(releases, separators=(",", ":"))}\n')
               f.write(f'content={content}\n')
-              f.write(f"day={time.strftime('%Y%m%d', time.gmtime())}\n")
+              f.write('sdk_sources<<EOF\n' + '\n'.join(sources) + '\nEOF\n')
+              f.write(f"sdk_key={time.strftime('%Y%m%d', time.gmtime())}-"
+                      f"{hashlib.md5('|'.join(sources).encode()).hexdigest()[:8]}\n")
           PY
+      - name: Prime SDK archives
+        id: sdk
+        uses: actions/cache@v6
+        with:
+          path: Openwrt/.sdk
+          key: sdk-${{ steps.parse.outputs.sdk_key }}
+      - name: Fetch SDK archives
+        if: ${{ steps.sdk.outputs.cache-hit != 'true' }}
+        env:
+          SOURCES: ${{ steps.parse.outputs.sdk_sources }}
+        run: |
+          set -eu
+          CURL=(curl -fsSL --http1.1 --retry 5 --retry-delay 5 --retry-all-errors
+                --connect-timeout 30 --max-time 1800)
+          while read -r id target ver; do
+            [ -n "$id" ] || continue
+            d="Openwrt/.sdk/$id"; mkdir -p "$d"
+            base="releases/$ver/targets/$target"
+            for host in downloads.cdn.openwrt.org downloads.openwrt.org; do
+              "${CURL[@]}" -o "$d/sha256sums" "https://$host/$base/sha256sums" || continue
+              name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
+              [ -n "$name" ] || continue
+              "${CURL[@]}" -o "$d/$name" "https://$host/$base/$name" || continue
+              grep -F "*$name" "$d/sha256sums" > "$d/sums"
+              echo "$name" > "$d/name"
+              (cd "$d" && sha256sum -c sums) || continue
+              echo "SDK $id: $name verified" >> "$GITHUB_STEP_SUMMARY"
+              continue 2
+            done
+            echo "::error::SDK download/verify failed for $id"; exit 1
+          done <<< "$SOURCES"
 
   build:
     name: Build ${{ matrix.id }}
@@ -219,37 +255,25 @@ jobs:
             i=$((i+1))
           done
       - name: Restore SDK archive
-        id: sdk
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: Openwrt/.sdk
-          key: sdk-${{ matrix.arch }}-${{ matrix.sdk }}-${{ needs.setup.outputs.day }}
-
+          key: sdk-${{ needs.setup.outputs.sdk_key }}
+          fail-on-cache-miss: true
       - name: Prepare SDK
         env:
-          ARCH: ${{ matrix.arch }}
-          SDK: ${{ matrix.sdk }}
+          BUILD_ID: ${{ matrix.id }}
         run: |
           set -eu
-          d=Openwrt/.sdk; mkdir -p "$d"
-          if [ '${{ steps.sdk.outputs.cache-hit }}' != true ]; then
-            target=$([ "$ARCH" = x86_64 ] && echo x86/64 || echo armsr/armv8)
-            ver=$([ "$SDK" = openwrt-24.10 ] && echo 24.10-SNAPSHOT || echo 25.12-SNAPSHOT)
-            base="https://downloads.openwrt.org/releases/$ver/targets/$target"
-            curl -fsSL --retry 3 --retry-delay 5 --max-time 900 -o "$d/sha256sums" "$base/sha256sums"
-            name=$(grep -E '\*openwrt-sdk.*\.tar\.(xz|zst)$' "$d/sha256sums" | cut -d'*' -f2 | head -1)
-            [ -n "$name" ] || { echo "::error::SDK archive missing in sha256sums"; exit 1; }
-            grep -F "*$name" "$d/sha256sums" > "$d/sums" && echo "$name" > "$d/name"
-            curl -fsSL --retry 3 --retry-delay 5 --max-time 1800 -o "$d/$name" "$base/$name"
-            (cd "$d" && sha256sum -c sums)
-          fi
+          [ -f "Openwrt/.sdk/$BUILD_ID/name" ] || { echo "::error::SDK archive missing for $BUILD_ID"; exit 1; }
           ctx="${{ github.workspace }}/../../_actions/sbwml/openwrt-gh-action-sdk/go1.25"
-          cat > "$ctx/setup.sh" <<'EOS'
+          cat > "$ctx/setup.sh" <<EOS
           #!/bin/sh
           set -e
-          name=$(cat /feed/.sdk/name)
-          (cd /feed/.sdk && sha256sum -c sums)
-          tar xf "/feed/.sdk/$name" --strip=1 --no-same-owner -C /builder
+          d=/feed/.sdk/$BUILD_ID
+          name=\$(cat "\$d/name")
+          (cd "\$d" && sha256sum -c sums)
+          tar xf "\$d/\$name" --strip=1 --no-same-owner -C /builder
           EOS
           grep -q 'COPY.*setup.sh' "$ctx/Dockerfile" || echo 'COPY --chmod=0755 setup.sh /builder/setup.sh' >> "$ctx/Dockerfile"
 
@@ -271,8 +295,7 @@ jobs:
         run: |
           set -e
           d="bin/packages/${ARCH}/packages_ci"
-          ext=ipk
-          [ "$SDK" = 'openwrt-24.10' ] || ext=apk
+          ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           echo "EXT=$ext" >> "$GITHUB_ENV"
           echo "ARTIFACT=build_${BUILD_ID}_${CONTENT}" >> "$GITHUB_ENV"
           i=0
