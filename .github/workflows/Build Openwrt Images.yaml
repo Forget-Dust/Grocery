@@ -62,8 +62,8 @@ jobs:
           print('images:', len(rows))
           PY
 
-  vendor:
-    name: Vendor ${{ matrix.id }}
+  build:
+    name: Build ${{ matrix.id }}
     needs: setup
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -73,14 +73,20 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.setup.outputs.images) }}
     steps:
-      - name: Restore vendor cache
+      - name: Restore image cache
         id: cache
+        uses: actions/cache@v6
+        with:
+          path: out
+          key: openwrt-image-${{ matrix.key }}
+      - name: Restore vendor cache
+        id: vcache
         uses: actions/cache@v6
         with:
           path: third_party
           key: openwrt-sdk-vendor-${{ matrix.key }}
       - name: Compile third-party packages
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.vcache.outputs.cache-hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
         env:
           VERSION: ${{ matrix.ver }}
           TARGET: ${{ matrix.target }}
@@ -126,37 +132,6 @@ jobs:
           rm -rf "${Sdk_Dir}"
           [ -n "$(ls -A "${Cache}")" ] || { echo "::error::no third-party packages for ${ID}"; exit 1; }
           echo "====>Vendor ${ID}: $(find "${Cache}" -type f | wc -l) packages"
-      - name: Upload vendor packages
-        uses: actions/upload-artifact@v7
-        with:
-          name: vendor_${{ matrix.id }}
-          path: third_party
-          if-no-files-found: error
-          retention-days: 1
-
-  build:
-    name: Build ${{ matrix.id }}
-    needs: [setup, vendor]
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        include: ${{ fromJSON(needs.setup.outputs.images) }}
-    steps:
-      - name: Restore image cache
-        id: cache
-        uses: actions/cache@v6
-        with:
-          path: out
-          key: openwrt-image-${{ matrix.key }}
-      - name: Download vendor packages
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        uses: actions/download-artifact@v8
-        with:
-          name: vendor_${{ matrix.id }}
-          path: vendor_pkgs
       - name: Build images
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:
@@ -171,12 +146,14 @@ jobs:
           Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
           Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
           Download="aria2c $ARIA_OPTS"
-          Online_Packages="luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-dockerman-zh-cn"
+          Online_Packages="luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn"
+          # apk 分支(25.12+)无 luci-i18n-dockerman-zh-cn，仅 opkg 分支追加
+          case "${VERSION%%.*}" in 24) Online_Packages+=" luci-i18n-dockerman-zh-cn" ;; esac
 
           echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $PACKAGES
 
           Download_Third_Party_Packages() {
-            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/vendor_pkgs"
+            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/third_party"
             [[ -f repositories.conf ]] && Ext=ipk || Ext=apk
             Assets=$(find "${Cache}" -type f -name "*.${Ext}" 2>/dev/null)
             [[ -z "${Assets}" ]] && { echo "====>third-party: empty output, skip"; return 0; }
@@ -226,8 +203,23 @@ jobs:
           rm -rf ${Imagebuilder%.tar.zst}; tar -axf ${Imagebuilder} || exit 1; cd ${Imagebuilder%.tar.zst} || exit 1
           Dynamic_Custom || exit 1
           Download_Third_Party_Packages
-          sed -i 's|downloads.openwrt.org|mirrors.cloud.tencent.com/openwrt|g' repositories*
-          ${Make} image ROOTFS_PARTSIZE=512 FILES="files" BIN_DIR="${Work_Dir}/out/" PACKAGES="${Online_Packages} ${Third_Party_Packages}" || exit 1
+          # 腾讯镜像只同步 releases/<ver>/targets，通用 feeds 需探测有完整索引的镜像
+          [[ -f repositories.conf ]] && Idx=Packages.gz || Idx=packages.adb
+          Feed_Host=""
+          for h in mirror.sjtu.edu.cn/openwrt mirrors.ustc.edu.cn/openwrt mirrors.cloud.tencent.com/openwrt; do
+            curl -sfSL --max-time 20 -o /dev/null "https://${h}/releases/${VERSION}/packages/${ARCH}/base/${Idx}" && { Feed_Host=$h; break; }
+          done
+          [ -n "${Feed_Host}" ] || { echo "::error::no complete feeds mirror for ${ID}"; exit 1; }
+          echo "====>Feeds mirror: ${Feed_Host}"
+          sed -i -e 's|downloads.cdn.openwrt.org|mirrors.cloud.tencent.com/openwrt|g' \
+                 -e 's|downloads.openwrt.org|mirrors.cloud.tencent.com/openwrt|g' \
+                 -e "\|/releases/[^/]\+/packages/|s|mirrors.cloud.tencent.com/openwrt|${Feed_Host}|" repositories*
+          # 小 flash 目标带 512M rootfs 会被 ImageBuilder 判为 too big 并丢弃镜像
+          case "${TARGET}" in x86/64|armsr/armv8) Rootfs="ROOTFS_PARTSIZE=512" ;; *) Rootfs="" ;; esac
+          echo "====>PACKAGES: ${Online_Packages} ${Third_Party_Packages}"
+          echo "====>Repositories:"; cat repositories* || true
+          ${Make} image ${Rootfs} FILES="files" BIN_DIR="${Work_Dir}/out/" PACKAGES="${Online_Packages} ${Third_Party_Packages}" 2>&1 | tee "${Work_Dir}/image-build.log"
+          [ "${PIPESTATUS[0]}" = 0 ] || { grep -n -A20 -B5 -E 'Collected errors|ERROR: unable to select packages' "${Work_Dir}/image-build.log" || true; echo "::error::make image failed for ${ID}"; exit 1; }
           echo "====>Build Completed!"
           # Non-x86/armsr targets have no combined-efi image; keep their normal firmware instead.
           case "${TARGET}" in x86/64|armsr/armv8)
