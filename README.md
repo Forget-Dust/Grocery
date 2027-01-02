@@ -1,5 +1,4 @@
 ## 目录结构
-
 ```
 Grocery/
 ├── .gitattributes                  Git 行尾归一化（* text=auto）
@@ -22,9 +21,6 @@ Grocery/
 ```
 
 ## 工作流一览
-
-均支持 `workflow_dispatch` 手动触发；`Fetch Openwrt SDK`（每日 00:00）与 `Clean Old Workflows`（每日 01:00）另带北京时间定时，`Build Openwrt Images` 在 `Fetch Openwrt SDK` 成功后自动构建。
-
 | 工作流 | 作用 | 输入 |
 |---|---|---|
 | Build Docker Images | 构建镜像，按需推送 `ghcr.io/forget-dust/grocery` | `dockerfile`、`platforms`、`tag`、`push_image` |
