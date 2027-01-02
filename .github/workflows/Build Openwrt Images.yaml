@@ -77,7 +77,7 @@ jobs:
         id: cache
         uses: actions/cache@v6
         with:
-          path: .third_party
+          path: third_party
           key: openwrt-sdk-vendor-${{ matrix.key }}
       - name: Compile third-party packages
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
@@ -91,7 +91,7 @@ jobs:
           Key="${VERSION}_${TARGET//\//_}"
           Download="aria2c $ARIA_OPTS"; Make="make -j$(nproc)"
           echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $PACKAGES
-          Cache="${Work_Dir}/.third_party"; mkdir -p "${Cache}"
+          Cache="${Work_Dir}/third_party"; mkdir -p "${Cache}"
           Ok=0; Tmp=".sdk_sums_${Key}"
           if [ -n "${GITHUB_REPOSITORY:-}" ]; then
             Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
@@ -130,7 +130,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: vendor_${{ matrix.id }}
-          path: .third_party
+          path: third_party
           if-no-files-found: error
           retention-days: 1
 
@@ -156,7 +156,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: vendor_${{ matrix.id }}
-          path: .vendor
+          path: vendor_pkgs
       - name: Build images
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:
@@ -176,7 +176,7 @@ jobs:
           echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $PACKAGES
 
           Download_Third_Party_Packages() {
-            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/.vendor"
+            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/vendor_pkgs"
             [[ -f repositories.conf ]] && Ext=ipk || Ext=apk
             Assets=$(find "${Cache}" -type f -name "*.${Ext}" 2>/dev/null)
             [[ -z "${Assets}" ]] && { echo "====>third-party: empty output, skip"; return 0; }
