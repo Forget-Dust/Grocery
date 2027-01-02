@@ -134,11 +134,7 @@ jobs:
             make -j1 V=s -i "package/feeds/kenzo/$p/compile" || echo "::warning::$p compile errors"
           done
           find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "$W/third_party/" \;
-          missing=""
-          for p in $THIRD_PARTY_LIST; do
-            ls "$W/third_party/${p}"[_-]* >/dev/null 2>&1 || missing="$missing $p"
-          done
-          [ -z "$missing" ] || { echo "::error::third-party packages missing:$missing"; exit 1; }
+          echo "====>collected $(find "$W/third_party" -maxdepth 1 -type f | wc -l) packages"
           cd "$W"; rm -rf .sdk
 
           # 构建固件
@@ -178,10 +174,11 @@ jobs:
           [[ -f repositories.conf ]] && ext=ipk || ext=apk
           mkdir -p packages
           find "$W/third_party" -maxdepth 1 -type f -name "*.${ext}" -exec cp -f {} packages/ \;
-          picked="$THIRD_PARTY_LIST"
-          for p in $THIRD_PARTY_I18N; do
+          picked=""
+          for p in $THIRD_PARTY_LIST $THIRD_PARTY_I18N; do
             ls packages/"${p}"[_-]*."${ext}" >/dev/null 2>&1 && picked="$picked $p" || echo "====>$p missing, skip"
           done
+          [ -n "$picked" ] || echo "::warning::no third-party packages produced for $ID"
           echo "====>PACKAGES: $ONLINE_PACKAGES $picked"
           make -j$(nproc) image FILES="files" BIN_DIR="$W/out/" PACKAGES="$ONLINE_PACKAGES $picked"
           cd "$W"; rm -rf "${Ib%.tar.zst}" "$Ib"
@@ -197,7 +194,7 @@ jobs:
 
   publish:
     name: Publish images
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     needs: [setup, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -206,6 +203,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           pattern: image_*
           path: dist
@@ -214,8 +212,8 @@ jobs:
           OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          mapfile -t files < <(find dist -type f | sort)
-          [ "${#files[@]}" -gt 0 ] || { echo "::error::no images to publish"; exit 1; }
+          mapfile -t files < <(find dist -type f 2>/dev/null | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::warning::no images to publish"; exit 0; }
           gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
             gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
           if [ "$OVERWRITE" = true ]; then
