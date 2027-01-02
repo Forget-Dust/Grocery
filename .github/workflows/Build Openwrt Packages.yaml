@@ -394,8 +394,6 @@ jobs:
     name: Publish packages
     needs: [setup, build]
     if: ${{ inputs.publish }}
-    concurrency:
-      group: release-openwrt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

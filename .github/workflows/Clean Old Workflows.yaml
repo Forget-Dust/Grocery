@@ -32,10 +32,12 @@ jobs:
           ], text=True)
           runs = [json.loads(line) for line in out.splitlines() if line.strip()]
           keep = max((r['id'] for r in runs if r['conclusion'] == 'success'), default=None)
-          print(f'{len(runs)} runs, keep successful #{keep}, skip current #{current}')
+          active = [r['id'] for r in runs if r['status'] != 'completed']
+          print(f'{len(runs)} runs, keep successful #{keep}, skip current #{current}, '
+                f'skip {len(active)} unfinished: {active}')
           for r in runs:
               rid = r['id']
-              if rid == current or rid == keep:
+              if rid == current or rid == keep or r['status'] != 'completed':
                   continue
               p = subprocess.run(['gh', 'api', '-X', 'DELETE',
                                   f'repos/{repo}/actions/runs/{rid}'],
