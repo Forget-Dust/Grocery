@@ -31,8 +31,6 @@ env:
   SDK_MATRIX: |
     # ---- OpenWrt 24.10（opkg / .ipk）----
     x86_64_openwrt-24.10 x86/64
-    mips_24kc_openwrt-24.10 ath79/generic
-    mipsel_24kc_openwrt-24.10 ramips/mt7621
     aarch64_generic_openwrt-24.10 armsr/armv8
     arm_cortex-a9_openwrt-24.10 bcm53xx/generic
     aarch64_cortex-a72_openwrt-24.10 bcm27xx/bcm2711
@@ -40,8 +38,6 @@ env:
     arm_cortex-a7_neon-vfpv4_openwrt-24.10 ipq40xx/generic
     # ---- OpenWrt 25.12（apk / .apk）----
     x86_64_openwrt-25.12 x86/64
-    mips_24kc_openwrt-25.12 ath79/generic
-    mipsel_24kc_openwrt-25.12 ramips/mt7621
     aarch64_generic_openwrt-25.12 armsr/armv8
     arm_cortex-a9_openwrt-25.12 bcm53xx/generic
     aarch64_cortex-a72_openwrt-25.12 bcm27xx/bcm2711
@@ -76,23 +72,17 @@ jobs:
           python3 - "$TMP/index" <<'PY'
           import json, os, re, sys
           index = open(sys.argv[1]).read()
-          rows, branches = [], set()
-          for line in os.environ['SDK_MATRIX'].splitlines():
-              line = line.strip()
-              if not line or line.startswith('#'):
-                  continue
-              ident, target = line.split()
-              branches.add(ident.rsplit('_openwrt-', 1)[1])
-              rows.append((ident, target))
+          srcs = os.environ['SOURCES'].split()
+          rows = [l.split() for l in os.environ['SDK_MATRIX'].splitlines()
+                  if l.strip() and not l.strip().startswith('#')]
           VER = {}
-          for br in sorted(branches):
+          for br in sorted({i.rsplit('_openwrt-', 1)[1] for i, t in rows}):
               nums = [int(n) for n in re.findall(re.escape(br) + r'\.(\d+)/', index)]
               if not nums:
                   raise SystemExit(f'::error::cannot resolve latest release for {br}')
               VER[br] = f'{br}.{max(nums)}'
               print(f'latest {br} -> {VER[br]}', file=open(os.environ['GITHUB_STEP_SUMMARY'], 'a'))
-          # 按行轮转起始源，16 组均衡分散到各镜像/官方，失败时仍可遍历全表兜底
-          srcs = os.environ['SOURCES'].split()
+          # 按行轮转起始源，各组均衡分散到镜像/官方，失败时仍遍历全表兜底
           matrix = [{'id': i, 'target': t, 'ver': VER[i.rsplit('_openwrt-', 1)[1]],
                      'srcs': ' '.join(srcs[n % len(srcs):] + srcs[:n % len(srcs)])}
                     for n, (i, t) in enumerate(rows)]
@@ -185,12 +175,9 @@ jobs:
       - name: Build sdk-cache.txt
         run: |
           set -euo pipefail
-          {
-            echo '# OpenWrt SDK cache'
-            echo "# generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-            echo '# id  version  target  archive  sha256  source'
-            sort manifests/*/manifest
-          } > sdk-cache.txt
+          printf '# OpenWrt SDK cache\n# generated: %s\n# id  version  target  archive  sha256  source\n' \
+            "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" > sdk-cache.txt
+          sort manifests/*/manifest >> sdk-cache.txt
           cat sdk-cache.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Publish to release
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
