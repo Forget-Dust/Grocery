@@ -32,7 +32,7 @@ Grocery/
 | Build Docker Images | 构建镜像，按需推送 `ghcr.io/forget-dust/grocery` | `dockerfile`、`platforms`、`tag`、`push_image`、`registry_token` |
 | Run Script | 执行指定脚本，产物上传 artifact 并发布 Release | `script`(必填)、`interpreter`、`sudo`、`allow_overwrite`、`release` |
 | Clean Old Workflows | 清理历史运行记录，仅保留最新成功 1 条 | 无 |
-| Fetch Openwrt SDK | 按 `SDK_MATRIX` 拉取各组 SDK 归档与校验文件，版本取各分支最新正式版，发布到 `Fetch_Openwrt_SDK` | 无 |
-| Build Openwrt Images | 按 SDK 资产清单逐行并行用 ImageBuilder 构建固件，归档优先本仓库发行版、缺失回官方源，发布到 `Build_Openwrt` | 无 |
-| Build Openwrt Packages | 用官方 OpenWrt SDK action 构建 ipk/apk；项目由 `Openwrt/luci-app-*/Makefile` 自动发现 | `project`、`version`、`arch`、`content`、`format`、`publish` |
+| Fetch Openwrt SDK | 按 `SDK_MATRIX` 拉取各组 SDK 与 ImageBuilder 归档、校验文件，版本取各分支最新正式版，官方+镜像站按行轮转均衡请求，发布到 `Fetch_Openwrt_SDK` | 无 |
+| Build Openwrt Images | 按 SDK 资产清单逐行并行用 ImageBuilder 构建固件，归档优先本仓库发行版、失败按行轮转请求官方+镜像站，发布到 `Build_Openwrt` | 无 |
+| Build Openwrt Packages | 用官方 OpenWrt SDK action 构建 ipk/apk；SDK 资产优先本仓库发行版、失败按行轮转请求官方+镜像站，项目由 `Openwrt/luci-app-*/Makefile` 自动发现 | `project`、`version`、`arch`、`content`、`format`、`publish` |
 | Build MacOS Images | 按 `build_type` 构建完整安装器、Recovery 镜像或两者 | `build_type`、`macos_version`、`image_format`、`exact_version` |

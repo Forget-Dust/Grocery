@@ -39,6 +39,9 @@ on:
 permissions:
   contents: write
 
+env:
+  SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
+
 jobs:
   setup:
     name: Parse inputs
@@ -201,12 +204,16 @@ jobs:
           if not builds:
               raise SystemExit('::error::no SDK matches the selected arch/format')
           sources = [f"{b['id']} {b['target']} {b['ver']}" for b in builds]
+          # 每行轮转起始源，均衡分散到各镜像/官方；失败时仍可遍历全表兜底
+          mirrors = os.environ['SOURCES'].split()
+          rows = [f"{s} {' '.join(mirrors[i % len(mirrors):] + mirrors[:i % len(mirrors)])}"
+                  for i, s in enumerate(sources)]
           specs = sorted({(b['goarch'], p, v) for b in builds for c in combos
                           for p, v in dict(s.split(':') for s in c.split()).items()})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
               f.write(f'content={content}\n')
-              f.write('sdk_sources<<EOF\n' + '\n'.join(sources) + '\nEOF\n')
+              f.write('sdk_sources<<EOF\n' + '\n'.join(rows) + '\nEOF\n')
               f.write('tarball_specs<<EOF\n' + '\n'.join(' '.join(s) for s in specs) + '\nEOF\n')
               f.write(f"sdk_key={time.strftime('%Y%m%d', time.gmtime())}-"
                       f"{hashlib.md5('|'.join(sources + [' '.join(s) for s in specs]).encode()).hexdigest()[:8]}\n")
@@ -225,12 +232,11 @@ jobs:
           SDK_RELEASE: https://github.com/${{ github.repository }}/releases/download/Fetch_Openwrt_SDK
         run: |
           set -eu
-          MIRRORS="https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org"
-          while read -r id target ver; do
+          while read -r id target ver srcs; do
             [ -n "$id" ] || continue
             d="Openwrt/.sdk/$id"; mkdir -p "$d"
             base="releases/$ver/targets/$target"
-            for src in "$SDK_RELEASE" $MIRRORS; do
+            for src in "$SDK_RELEASE" $srcs; do
               rm -f "$d"/sha256sums "$d"/sums "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2
               if [ "$src" = "$SDK_RELEASE" ]; then
                 sums=sums; surl="$SDK_RELEASE/${id}__sums"; pre="$SDK_RELEASE/${id}__"

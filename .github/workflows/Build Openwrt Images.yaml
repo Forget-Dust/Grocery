@@ -20,7 +20,7 @@ env:
     --disable-ipv6 --min-split-size=4M
   SDK_TAG: Fetch_Openwrt_SDK
   RELEASE_TAG: Build_Openwrt
-  OFFICIAL: https://downloads.openwrt.org
+  SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
   APT_PACKAGES: build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget unzip python3 zstd aria2
   THIRD_PARTY_LIST: luci-theme-argon luci-app-quickstart quickstart luci-app-store luci-lib-xterm luci-lib-taskd taskd luci-app-diskman
   THIRD_PARTY_I18N: luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn
@@ -48,13 +48,16 @@ jobs:
           python3 - <<'PY'
           import json, os
           rows = []
-          for line in open('sdk-manifest.txt'):
+          srcs = os.environ['SOURCES'].split()
+          for n, line in enumerate(open('sdk-manifest.txt')):
               f = line.split()
               if len(f) != 6:
                   continue
               ident, ver, target, archive, sha, src = f
               arch, branch = ident.rsplit('_openwrt-', 1)
-              rows.append({'id': ident, 'ver': ver, 'target': target, 'arch': arch})
+              k = n % len(srcs)
+              rows.append({'id': ident, 'ver': ver, 'target': target, 'arch': arch,
+                           'srcs': ' '.join(srcs[k:] + srcs[:k])})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('images=' + json.dumps(rows, separators=(',', ':')) + '\n')
           print('images:', len(rows))
@@ -76,24 +79,34 @@ jobs:
           ID: ${{ matrix.id }}
           VER: ${{ matrix.ver }}
           TARGET: ${{ matrix.target }}
+          SRCS: ${{ matrix.srcs }}
         run: |
           set -euo pipefail
           W=$(pwd); base="releases/$VER/targets/$TARGET"
           rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
           DL="aria2c $ARIA_OPTS"
 
-          # 归档来源：本仓库发行版优先，空则官方
-          curl -sfSL --retry 3 --retry-all-errors --retry-delay 5 "$OFFICIAL/$base/sha256sums" -o sums.all \
-            || { echo "::error::no sha256sums for $ID"; exit 1; }
+          # 索引从均衡轮转的源取；归档本仓库发行版优先，失败再遍历官方+镜像站
+          for s in $SRCS; do
+            rm -f sums.all
+            curl -sfSL --retry 3 --retry-all-errors --retry-delay 5 "$s/$base/sha256sums" -o sums.all && break
+          done
+          [ -s sums.all ] || { echo "::error::no sha256sums for $ID"; exit 1; }
           fetch() {
             local k=$1 name u
             name=$(awk -F'*' -v p="openwrt-$k" '$2 ~ "^"p && $2 ~ /\.tar\.(xz|zst)$/ {print $2; exit}' sums.all)
             [ -n "$name" ] || { echo "::error::no $k for $ID"; return 1; }
             grep -F "*$name" sums.all > "sums.$k"; echo "$name" > "name.$k"
-            for u in "$rel/${ID}__${name}" "$OFFICIAL/$base/$name"; do
+            try() {
               rm -f "$name" "$name.aria2"
-              timeout 600 $DL -d "$W" -o "$name" "$u" || continue
-              sha256sum -c "sums.$k" && { echo "====>$k: $name ($u)"; return 0; }
+              timeout 600 $DL -d "$W" -o "$name" "$1" || return 1
+              sha256sum -c "sums.$k"
+            }
+            u="$rel/${ID}__${name}"
+            try "$u" && { echo "====>$k: $name ($u)"; return 0; }
+            for s in $SRCS; do
+              u="$s/$base/$name"
+              try "$u" && { echo "====>$k: $name ($u)"; return 0; }
             done
             echo "::error::$k fetch failed for $ID"; return 1
           }

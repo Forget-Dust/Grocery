@@ -79,7 +79,11 @@ jobs:
                   raise SystemExit(f'::error::cannot resolve latest release for {br}')
               VER[br] = f'{br}.{max(nums)}'
               print(f'latest {br} -> {VER[br]}', file=open(os.environ['GITHUB_STEP_SUMMARY'], 'a'))
-          matrix = [{'id': i, 'target': t, 'ver': VER[i.rsplit('_openwrt-', 1)[1]]} for i, t in rows]
+          # 按行轮转起始源，16 组均衡分散到各镜像/官方，失败时仍可遍历全表兜底
+          srcs = os.environ['SOURCES'].split()
+          matrix = [{'id': i, 'target': t, 'ver': VER[i.rsplit('_openwrt-', 1)[1]],
+                     'srcs': ' '.join(srcs[n % len(srcs):] + srcs[:n % len(srcs)])}
+                    for n, (i, t) in enumerate(rows)]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('matrix=' + json.dumps(matrix, separators=(',', ':')) + '\n')
           PY
@@ -100,11 +104,12 @@ jobs:
           ID: ${{ matrix.id }}
           TARGET: ${{ matrix.target }}
           VER: ${{ matrix.ver }}
+          SRCS: ${{ matrix.srcs }}
         run: |
           set -euo pipefail
           OUT=out; mkdir -p "$OUT"
           TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-          for src in $SOURCES; do
+          for src in $SRCS; do
             base="$src/releases/$VER/targets/$TARGET"
             rm -f "$TMP/sha256sums" "$TMP"/*.aria2 "$TMP"/*.tar.zst "$TMP"/*.tar.xz
             timeout 600 aria2c $ARIA_OPTS -d "$TMP" -o sha256sums "$base/sha256sums" || continue
