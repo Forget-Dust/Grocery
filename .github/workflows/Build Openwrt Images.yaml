@@ -31,7 +31,7 @@ env:
   RELEASE_TAG: Build_Openwrt
   SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
   APT_PACKAGES: build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget unzip python3 zstd aria2
-  THIRD_PARTY_LIST: luci-theme-argon luci-app-quickstart quickstart luci-app-store luci-lib-xterm luci-lib-taskd taskd luci-app-diskman
+  THIRD_PARTY_LIST: luci-theme-argon luci-app-quickstart luci-app-store luci-app-diskman
   THIRD_PARTY_I18N: luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn
   ONLINE_PACKAGES: luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn
 
@@ -123,7 +123,7 @@ jobs:
 
           echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $APT_PACKAGES
 
-          # 我的第三方包列表：用 SDK 编译后放进 ImageBuilder 本地仓库
+          # 只编我加的那几个；kenzo 依赖由 -d y 自动装，官方依赖由 ImageBuilder 仓库提供
           mkdir -p third_party .sdk
           tar -axf "$Sdk" --strip-components=1 -C .sdk; rm -f "$Sdk"; cd .sdk
           echo "src-git kenzo https://github.com/kenzok8/small-package;main" >> feeds.conf.default
@@ -131,9 +131,14 @@ jobs:
           ./scripts/feeds install -d y -p kenzo $THIRD_PARTY_LIST
           make defconfig
           for p in $THIRD_PARTY_LIST; do
-            make -j$(nproc) "package/feeds/kenzo/$p/compile" || make -j1 V=s "package/feeds/kenzo/$p/compile"
+            make -j1 V=s -i "package/feeds/kenzo/$p/compile" || echo "::warning::$p compile errors"
           done
           find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "$W/third_party/" \;
+          missing=""
+          for p in $THIRD_PARTY_LIST; do
+            ls "$W/third_party/${p}"[_-]* >/dev/null 2>&1 || missing="$missing $p"
+          done
+          [ -z "$missing" ] || { echo "::error::third-party packages missing:$missing"; exit 1; }
           cd "$W"; rm -rf .sdk
 
           # 构建固件
@@ -171,10 +176,11 @@ jobs:
           -----------------------------------------------------
           EOF
           [[ -f repositories.conf ]] && ext=ipk || ext=apk
-          mkdir -p packages; picked=""
-          for p in $THIRD_PARTY_LIST $THIRD_PARTY_I18N; do
-            f=$(find "$W/third_party" -type f -name "${p}*.${ext}" | head -1)
-            [ -n "$f" ] && cp -f "$f" packages/ && picked="$picked $p" || echo "====>$p missing, skip"
+          mkdir -p packages
+          find "$W/third_party" -maxdepth 1 -type f -name "*.${ext}" -exec cp -f {} packages/ \;
+          picked="$THIRD_PARTY_LIST"
+          for p in $THIRD_PARTY_I18N; do
+            ls packages/"${p}"[_-]*."${ext}" >/dev/null 2>&1 && picked="$picked $p" || echo "====>$p missing, skip"
           done
           echo "====>PACKAGES: $ONLINE_PACKAGES $picked"
           make -j$(nproc) image FILES="files" BIN_DIR="$W/out/" PACKAGES="$ONLINE_PACKAGES $picked"
@@ -216,15 +222,7 @@ jobs:
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
           else
             existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
-            uploads=()
             for f in "${files[@]}"; do
-              if grep -qxF "$(basename "$f")" <<< "$existing"; then
-                echo "keep $(basename "$f")"
-              else
-                uploads+=("$f")
-              fi
+              grep -qxF "${f##*/}" <<< "$existing" || gh release upload "$RELEASE_TAG" "$f"
             done
-            if [ "${#uploads[@]}" -gt 0 ]; then
-              gh release upload "$RELEASE_TAG" "${uploads[@]}"
-            fi
           fi

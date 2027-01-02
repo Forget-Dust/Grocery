@@ -163,11 +163,7 @@ jobs:
           else
             existing=$(gh release view "$SDK_TAG" --json assets --jq '.assets[].name')
             for f in "${files[@]}"; do
-              if grep -qxF "$(basename "$f")" <<< "$existing"; then
-                echo "keep $(basename "$f")"
-              else
-                gh release upload "$SDK_TAG" "$f"
-              fi
+              grep -qxF "${f##*/}" <<< "$existing" || gh release upload "$SDK_TAG" "$f"
             done
           fi
       - uses: actions/upload-artifact@v7
@@ -204,10 +200,6 @@ jobs:
           OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
         run: |
           set -euo pipefail
-          if [ "$OVERWRITE" = true ]; then
+          if [ "$OVERWRITE" = true ] || ! gh release view "$SDK_TAG" --json assets --jq '.assets[].name' | grep -qxF sdk-cache.txt; then
             gh release upload "$SDK_TAG" sdk-cache.txt --clobber
-          elif gh release view "$SDK_TAG" --json assets --jq '.assets[].name' | grep -qxF sdk-cache.txt; then
-            echo "keep sdk-cache.txt"
-          else
-            gh release upload "$SDK_TAG" sdk-cache.txt
           fi

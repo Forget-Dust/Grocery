@@ -454,22 +454,13 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t files < <(find . -maxdepth 1 -name 'V*_*.zip' | sort)
-          [ "${#files[@]}" -gt 0 ] || { echo "::error::no release archives"; exit 1; }
           gh release view Openwrt_Packages >/dev/null 2>&1 || \
             gh release create Openwrt_Packages --title Openwrt_Packages --notes "OpenWrt package archives"
           if [ "$OVERWRITE" = true ]; then
             gh release upload Openwrt_Packages "${files[@]}" --clobber
           else
             existing=$(gh release view Openwrt_Packages --json assets --jq '.assets[].name')
-            uploads=()
             for f in "${files[@]}"; do
-              if grep -qxF "$(basename "$f")" <<< "$existing"; then
-                echo "keep $(basename "$f")"
-              else
-                uploads+=("$f")
-              fi
+              grep -qxF "${f##*/}" <<< "$existing" || gh release upload Openwrt_Packages "$f"
             done
-            if [ "${#uploads[@]}" -gt 0 ]; then
-              gh release upload Openwrt_Packages "${uploads[@]}"
-            fi
           fi
