@@ -10,7 +10,9 @@ LUCI_TITLE:=LuCI Support for Gately
 LUCI_DEPENDS:=+luci-base +gately
 LUCI_PKGARCH:=all
 
-GATELY_GOARCH:=$(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(patsubst mipsel,mipsle,$(ARCH))))
+# CI evaluates _TARBALL with ARCH:=<goarch>; in the SDK ARCH_PACKAGES holds the same value.
+GATELY_TARGET_ARCH:=$(if $(ARCH_PACKAGES),$(ARCH_PACKAGES),$(ARCH))
+GATELY_GOARCH:=$(if $(filter x86_64,$(GATELY_TARGET_ARCH)),amd64,$(if $(filter aarch64%,$(GATELY_TARGET_ARCH)),arm64,$(if $(filter arm%,$(GATELY_TARGET_ARCH)),arm,$(if $(filter mipsel%,$(GATELY_TARGET_ARCH)),mipsle,$(if $(filter mips%,$(GATELY_TARGET_ARCH)),mips,$(GATELY_TARGET_ARCH))))))
 GATELY_TARBALL:=gately_v$(GATELY_VERSION)_linux_$(GATELY_GOARCH).tar.gz
 GATELY_URL:=https://github.com/wangwanjie/gately/releases/download/v$(GATELY_VERSION)/$(GATELY_TARBALL)
 # Evaluated by the workflow prefetch step (make print VAR=<NAME>_URL); never fetched inside the SDK.
