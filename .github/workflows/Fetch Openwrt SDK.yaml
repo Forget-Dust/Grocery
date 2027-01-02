@@ -117,6 +117,18 @@ jobs:
             cp -f "$TMP/$name" "$OUT/${ID}__${name}"
             cp -f "$TMP/sums" "$OUT/${ID}__sums"
             echo "$ID: $name verified ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
+            # ImageBuilder 一并缓存到发行版；失败不阻断 SDK
+            ib=$(awk -F'*' '$2 ~ /^openwrt-imagebuilder.*\.tar\.(xz|zst)$/ {print $2; exit}' "$TMP/sha256sums")
+            if [ -n "$ib" ]; then
+              grep -F "*$ib" "$TMP/sha256sums" > "$TMP/ibsums"
+              rm -f "$TMP/$ib" "$TMP/$ib.aria2"
+              if timeout 600 aria2c $ARIA_OPTS -d "$TMP" -o "$ib" "$base/$ib" && (cd "$TMP" && sha256sum -c ibsums); then
+                cp -f "$TMP/$ib" "$OUT/${ID}__${ib}"
+                echo "$ID: $ib verified" | tee -a "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::warning::$ID: ImageBuilder unavailable, will fall back to official"
+              fi
+            fi
             break
           done
           [ -f "$OUT/manifest" ] || { echo "::error::SDK download/verify failed for $ID"; exit 1; }
