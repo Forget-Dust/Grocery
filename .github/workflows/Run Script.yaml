@@ -7,12 +7,12 @@ on:
       interpreter: { default: '' }
       sudo:        { default: 'auto' }
       publish:
-        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        description: 'Publish to a GitHub Release when done (uncheck to skip release)'
         default: true
         type: boolean
       allow_overwrite:
-        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
-        default: true
+        description: 'Delete the old release and tag before publishing (unchecked: overwrite same-named assets only)'
+        default: false
         type: boolean
 
 permissions: { contents: write }

@@ -32,12 +32,12 @@ on:
           - ipk
           - apk
       publish:
-        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        description: 'Publish to a GitHub Release when done (uncheck to skip release)'
         default: true
         type: boolean
       allow_overwrite:
-        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
-        default: true
+        description: 'Delete the old release and tag before publishing (unchecked: overwrite same-named assets only)'
+        default: false
         type: boolean
 
 permissions:
@@ -450,17 +450,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          OVERWRITE: ${{ inputs.allow_overwrite }}
+          RECREATE: ${{ inputs.allow_overwrite }}
         run: |
           set -euo pipefail
           mapfile -t files < <(find . -maxdepth 1 -name 'V*_*.zip' | sort)
+          [ "$RECREATE" = true ] && gh release delete Openwrt_Packages --yes --cleanup-tag 2>/dev/null || true
           gh release view Openwrt_Packages >/dev/null 2>&1 || \
             gh release create Openwrt_Packages --title Openwrt_Packages --notes "OpenWrt package archives"
-          if [ "$OVERWRITE" = true ]; then
-            gh release upload Openwrt_Packages "${files[@]}" --clobber
-          else
-            existing=$(gh release view Openwrt_Packages --json assets --jq '.assets[].name')
-            for f in "${files[@]}"; do
-              grep -qxF "${f##*/}" <<< "$existing" || gh release upload Openwrt_Packages "$f"
-            done
-          fi
+          gh release upload Openwrt_Packages "${files[@]}" --clobber

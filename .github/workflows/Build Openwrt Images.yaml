@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        description: 'Publish to a GitHub Release when done (uncheck to skip release)'
         default: true
         type: boolean
       allow_overwrite:
-        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
-        default: true
+        description: 'Delete the old release and tag before publishing (unchecked: overwrite same-named assets only)'
+        default: false
         type: boolean
 
 permissions:
@@ -85,7 +85,6 @@ jobs:
           BUILD="$THIRD_PARTY_LIST quickstart"
           W=$(pwd); base="releases/$VER/targets/$TARGET"
           rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
-          DL="aria2c $ARIA_OPTS"
 
           # 索引从均衡轮转的源取；归档本仓库发行版优先，失败再遍历官方+镜像站
           for s in $SRCS; do
@@ -100,7 +99,7 @@ jobs:
             grep -F "*$name" sums.all > "sums.$k"; FETCH_NAME=$name
             try() {
               rm -f "$name" "$name.aria2"
-              timeout 600 $DL -d "$W" -o "$name" "$1" || return 1
+              timeout 600 aria2c $ARIA_OPTS -d "$W" -o "$name" "$1" || return 1
               sha256sum -c "sums.$k" || return 1
               echo "====>$k: $name ($1)"
             }
@@ -124,10 +123,8 @@ jobs:
             make -j1 V=s -i "package/feeds/kenzo/$p/compile" || echo "::warning::$p compile errors"
           done
           find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "$W/third_party/" \;
-          echo "====>collected $(find "$W/third_party" -maxdepth 1 -type f | wc -l) packages"
           cd "$W"; rm -rf .sdk
 
-          # 构建固件
           mkdir -p out
           rm -rf "${Ib%.tar.zst}"; tar -axf "$Ib"; cd "${Ib%.tar.zst}"
           D=$(TZ='CST-8' date +%y.%m.%d)
@@ -174,7 +171,6 @@ jobs:
           cd "$W"; rm -rf "${Ib%.tar.zst}" "$Ib"
           find out -maxdepth 1 -type f ! -name '*.bin' ! -name '*.img' ! -name '*.img.gz' -delete
           [ -n "$(ls -A out)" ] || { echo "::error::no firmware produced for $ID"; exit 1; }
-          echo "====>Build Completed!"
       - uses: actions/upload-artifact@v7
         with:
           name: image_${{ matrix.id }}
@@ -199,18 +195,12 @@ jobs:
           path: dist
       - name: Publish to release
         env:
-          OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
+          RECREATE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_overwrite }}
         run: |
           set -euo pipefail
           mapfile -t files < <(find dist -type f 2>/dev/null | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "::warning::no images to publish"; exit 0; }
+          [ "$RECREATE" = true ] && gh release delete "$RELEASE_TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
             gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
-          if [ "$OVERWRITE" = true ]; then
-            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
-          else
-            existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
-            for f in "${files[@]}"; do
-              grep -qxF "${f##*/}" <<< "$existing" || gh release upload "$RELEASE_TAG" "$f"
-            done
-          fi
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
