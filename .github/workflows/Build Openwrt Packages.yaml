@@ -313,7 +313,7 @@ jobs:
           ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           d="bin/packages/${ARCH}/packages_ci"
           IFS='|' read -ra CS <<< "$COMBOS"
-          mkdir -p out/0; cp -a "$d"/. out/0/; rm -rf "$GITHUB_WORKSPACE/bin"
+          mkdir -p out/0; cp -a "$d"/. out/0/; rm -rf "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/logs"
           for i in "${!CS[@]}"; do
             [ "$i" = 0 ] && continue
             git checkout -- Openwrt/
@@ -321,12 +321,12 @@ jobs:
               p=${spec%%:*}; v=${spec##*:}; u=${p^^}
               sed -i "s|^${u}_VERSION?=.*|${u}_VERSION:=$v|" "Openwrt/luci-app-$p/Makefile"
             done
-            rm -rf "$GITHUB_WORKSPACE/bin"
+            rm -rf "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/logs"
             sudo chown -R 1000:1000 "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/Openwrt"
             docker run --rm -e PACKAGES="$PACKAGES" -e FEEDNAME=packages_ci \
               -v "$GITHUB_WORKSPACE":/artifacts -v "$GITHUB_WORKSPACE/Openwrt":/feed sdk
             sudo chown -R --reference="$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE"
-            mkdir -p "out/$i"; cp -a "$d"/. "out/$i/"; rm -rf "$GITHUB_WORKSPACE/bin"
+            mkdir -p "out/$i"; cp -a "$d"/. "out/$i/"; rm -rf "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/logs"
           done
 
       - name: Prepare artifacts
