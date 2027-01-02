@@ -9,7 +9,7 @@ Grocery/
 ├── Description.txt                 个人环境命令速查
 ├── .github/
 │   └── bin/Mkmaciso               macOS 安装器 ISO/DMG 构建脚本
-│   └── workflows/                  6 个工作流，文件名与 name 一致
+│   └── workflows/                  7 个工作流，文件名与 name 一致
 ├── Openwrt/
 │   ├── Openwrt_Install_Packages.sh  设备端安装 ipk/apk
 │   ├── luci-app-gately/             LuCI 应用包源码
@@ -20,12 +20,12 @@ Grocery/
 │   └── Files/                      ForgetDust-Ads-Rule.txt、Libretv.json
 └── Linux/
     ├── Kernel_Config/Config-Wujie15x
-    └── Scripts/                    7 个构建/初始化/巡检脚本
+    └── Scripts/                    6 个构建/初始化/巡检脚本
 ```
 
 ## 工作流一览
 
-均支持 `workflow_dispatch` 手动触发；`Fetch Openwrt SDK`（每日 00:00）与 `Clean Old Workflows`（每日 01:00）另带北京时间定时。
+均支持 `workflow_dispatch` 手动触发；`Fetch Openwrt SDK`（每日 00:00）与 `Clean Old Workflows`（每日 01:00）另带北京时间定时，`Build Openwrt Images` 在 `Fetch Openwrt SDK` 成功且资产清单变动后自动构建。
 
 | 工作流 | 作用 | 输入 |
 |---|---|---|
@@ -33,5 +33,6 @@ Grocery/
 | Run Script | 执行指定脚本，产物上传 artifact 并发布 Release | `script`(必填)、`interpreter`、`sudo`、`allow_overwrite`、`release` |
 | Clean Old Workflows | 清理历史运行记录，仅保留最新成功 1 条 | 无 |
 | Fetch Openwrt SDK | 拉取 4 组 OpenWrt SDK 归档与校验文件，发布到 `Fetch_Openwrt_SDK` | 无 |
+| Build Openwrt Images | 用 ImageBuilder 构建固件，SDK 发行版资产清单变动时触发，发布到 `Build_Openwrt` | 无 |
 | Build Openwrt Packages | 用官方 OpenWrt SDK action 构建 ipk/apk；项目由 `Openwrt/luci-app-*/Makefile` 自动发现 | `project`、`version`、`arch`、`content`、`format`、`publish` |
 | Build MacOS Images | 按 `build_type` 构建完整安装器、Recovery 镜像或两者 | `build_type`、`macos_version`、`image_format`、`exact_version` |

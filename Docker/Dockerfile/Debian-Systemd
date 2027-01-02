@@ -1,4 +1,3 @@
-# 构建含systemd的镜像
 FROM debian:latest
 ENV container=docker
 ENV DEBIAN_FRONTEND=noninteractive
