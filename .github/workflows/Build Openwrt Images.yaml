@@ -5,6 +5,8 @@ on:
     workflows: ["Fetch Openwrt SDK"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      allow_overwrite: { type: boolean, default: true }
 
 permissions:
   contents: write
@@ -192,10 +194,27 @@ jobs:
           pattern: image_*
           path: dist
       - name: Publish to release
+        env:
+          OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
         run: |
           set -euo pipefail
           mapfile -t files < <(find dist -type f | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "::error::no images to publish"; exit 1; }
           gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
             gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
-          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          if [ "$OVERWRITE" = true ]; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          else
+            existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            uploads=()
+            for f in "${files[@]}"; do
+              if grep -qxF "$(basename "$f")" <<< "$existing"; then
+                echo "keep $(basename "$f")"
+              else
+                uploads+=("$f")
+              fi
+            done
+            if [ "${#uploads[@]}" -gt 0 ]; then
+              gh release upload "$RELEASE_TAG" "${uploads[@]}"
+            fi
+          fi

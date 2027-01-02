@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: '0 16 * * *'   # 00:00 Beijing time (UTC+8)
   workflow_dispatch:
+    inputs:
+      allow_overwrite: { type: boolean, default: true }
 
 permissions:
   contents: write
@@ -141,7 +143,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ID: ${{ matrix.id }}
-        run: gh release upload "$SDK_TAG" out/"$ID"__* --clobber
+          OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
+        run: |
+          set -euo pipefail
+          files=( out/"$ID"__* )
+          if [ "$OVERWRITE" = true ]; then
+            gh release upload "$SDK_TAG" "${files[@]}" --clobber
+          else
+            existing=$(gh release view "$SDK_TAG" --json assets --jq '.assets[].name')
+            for f in "${files[@]}"; do
+              if grep -qxF "$(basename "$f")" <<< "$existing"; then
+                echo "keep $(basename "$f")"
+              else
+                gh release upload "$SDK_TAG" "$f"
+              fi
+            done
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: manifest_${{ matrix.id }}
@@ -172,4 +189,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$SDK_TAG" sdk-cache.txt --clobber
+          OVERWRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.allow_overwrite }}
+        run: |
+          set -euo pipefail
+          if [ "$OVERWRITE" = true ]; then
+            gh release upload "$SDK_TAG" sdk-cache.txt --clobber
+          elif gh release view "$SDK_TAG" --json assets --jq '.assets[].name' | grep -qxF sdk-cache.txt; then
+            echo "keep sdk-cache.txt"
+          else
+            gh release upload "$SDK_TAG" sdk-cache.txt
+          fi

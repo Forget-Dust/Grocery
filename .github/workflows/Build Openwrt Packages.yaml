@@ -35,6 +35,10 @@ on:
         description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
         default: true
         type: boolean
+      allow_overwrite:
+        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -443,9 +447,29 @@ jobs:
           PY
       - name: Upload to release
         if: ${{ hashFiles('V*_*.zip') != '' }}
-        uses: ncipollo/release-action@v1
-        with:
-          tag: Openwrt_Packages
-          name: Openwrt_Packages
-          allowUpdates: true
-          artifacts: V*_*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OVERWRITE: ${{ inputs.allow_overwrite }}
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(find . -maxdepth 1 -name 'V*_*.zip' | sort)
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::no release archives"; exit 1; }
+          gh release view Openwrt_Packages >/dev/null 2>&1 || \
+            gh release create Openwrt_Packages --title Openwrt_Packages --notes "OpenWrt package archives"
+          if [ "$OVERWRITE" = true ]; then
+            gh release upload Openwrt_Packages "${files[@]}" --clobber
+          else
+            existing=$(gh release view Openwrt_Packages --json assets --jq '.assets[].name')
+            uploads=()
+            for f in "${files[@]}"; do
+              if grep -qxF "$(basename "$f")" <<< "$existing"; then
+                echo "keep $(basename "$f")"
+              else
+                uploads+=("$f")
+              fi
+            done
+            if [ "${#uploads[@]}" -gt 0 ]; then
+              gh release upload Openwrt_Packages "${uploads[@]}"
+            fi
+          fi
