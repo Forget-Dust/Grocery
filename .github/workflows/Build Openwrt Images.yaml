@@ -59,7 +59,6 @@ jobs:
           for v in $VERSIONS; do Ver[${v%%.*}]=$v; done
           Versions=($(printf '%s\n' "${!Ver[@]}" | sort))
           Targets=(x86/64 armsr/armv8)
-          Sdk_Release_Tag="$SDK_TAG"
           Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
           Curl="curl -sfSL --retry 3 --retry-all-errors --retry-delay 5"; Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
           Download="aria2c $ARIA_OPTS"
@@ -117,7 +116,7 @@ jobs:
             case "${Target}" in x86/64) Arch=x86_64 ;; armsr/armv8) Arch=aarch64_generic ;; *) Arch="" ;; esac
             Id="${Arch}_openwrt-${Version%.*}"; Ok=0; Tmp=".sdk_sums_${Key}"
             if [ -n "${Arch}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
-              Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/${Sdk_Release_Tag}"
+              Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
               if timeout 600 ${Download} -d "${Work_Dir}" -o "${Tmp}" "${Rel}/${Id}__sums"; then
                 Sdk=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "${Tmp}")
                 case "${Sdk}" in openwrt-sdk-${Version}-*) ;; *) Sdk="" ;; esac

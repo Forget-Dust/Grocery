@@ -12,13 +12,9 @@ on:
         default: 'latest'
         type: string
       arch:
-        description: 'SDK target: all (both), x86_64, or aarch64_generic'
+        description: 'SDK arch: all (default), or comma-separated names from the Fetch_Openwrt_SDK manifest; unknown value aborts'
         default: all
-        type: choice
-        options:
-          - all
-          - x86_64
-          - aarch64_generic
+        type: string
       content:
         description: 'Build content: all (core + LuCI app), luci (LuCI app only), core (core only)'
         default: all
@@ -28,7 +24,7 @@ on:
           - luci
           - core
       format:
-        description: 'Package format: all (both), ipk, or apk'
+        description: 'Package format: all (default), ipk, or apk; value must exist in the SDK manifest'
         default: all
         type: choice
         options:
@@ -59,6 +55,11 @@ jobs:
       sdk_key: ${{ steps.parse.outputs.sdk_key }}
     steps:
       - uses: actions/checkout@v7
+      - name: Fetch SDK manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release download Fetch_Openwrt_SDK -p sdk-cache.txt -D . --clobber
       - name: Parse inputs
         id: parse
         env:
@@ -72,18 +73,38 @@ jobs:
           import json, os, re, urllib.request, itertools, time, hashlib
 
           # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
-          TARGETS = ['x86_64', 'aarch64_generic']
-          FORMATS = ['ipk', 'apk']
-          SDK_FOR_FORMAT = {'ipk': 'openwrt-24.10', 'apk': 'openwrt-25.12'}
-          SDK_PATH = {'x86_64': 'x86/64', 'aarch64_generic': 'armsr/armv8',
-                      'openwrt-24.10': '24.10.8', 'openwrt-25.12': '25.12.7'}
+          # Arch/version/format/target come solely from the Fetch_Openwrt_SDK release manifest.
+          META = {}
+          for line in open('sdk-cache.txt'):
+              f = line.split()
+              if len(f) == 6 and not line.startswith('#'):
+                  ident, ver, target, name, sha, src = f
+                  arch, branch = ident.rsplit('_openwrt-', 1)
+                  ga = ('x86_64' if target.startswith('x86/') else
+                        'aarch64' if target.startswith('armsr/') else arch)
+                  META[ident] = {'arch': arch, 'sdk': 'openwrt-' + branch,
+                                 'ver': ver, 'target': target, 'goarch': ga,
+                                 'fmt': 'apk' if int(ver.split('.')[0]) >= 25 else 'ipk'}
+          if not META:
+              raise SystemExit('::error::empty SDK manifest in release Fetch_Openwrt_SDK')
+          TARGETS = sorted({m['arch'] for m in META.values()})
+          FORMATS = sorted({m['fmt'] for m in META.values()})
+          SDK_BY_FMT = {f: sorted({m['sdk'] for m in META.values() if m['fmt'] == f})
+                        for f in FORMATS}
           VER = re.compile(r'[A-Za-z0-9_.-]+')
 
+          def split(raw, lower=False):
+              parts = (s.strip() for s in re.split(r'[,;，；]', raw))
+              return list(dict.fromkeys(x.lower() if lower else x for x in parts if x))
+
           def choices(raw, values, label):
-              v = raw.strip().lower()
-              out = values if v == 'all' else [v]
-              if any(x not in values for x in out):
-                  raise SystemExit(f'invalid {label}: {v}, choose from {values} or all')
+              out = values if raw.strip().lower() == 'all' else split(raw, True)
+              if not out or ('all' in out and len(out) > 1):
+                  raise SystemExit(f'::error::invalid {label}: {raw}, choose from {values} or all')
+              bad = [x for x in out if x not in values]
+              if bad:
+                  raise SystemExit(f'::error::invalid {label}: {", ".join(bad)}, '
+                                   f'choose from {values} or all')
               return out
 
           def discover():
@@ -108,10 +129,6 @@ jobs:
           PROJECTS = sorted(DEFAULTS)
           if not PROJECTS:
               raise SystemExit('no project found: Openwrt/luci-app-<name>/Makefile missing')
-
-          def split(raw, lower=False):
-              parts = (s.strip() for s in re.split(r'[,;，；]', raw))
-              return list(dict.fromkeys(x.lower() if lower else x for x in parts if x))
 
           def latest_version(p):
               repo = REPOS.get(p)
@@ -171,19 +188,20 @@ jobs:
           content = os.environ['RAW_CONTENT'].strip().lower()
           if content not in ('all', 'luci', 'core'):
               raise SystemExit(f'invalid content: {content}, choose from all, luci, core')
-          sdks = [SDK_FOR_FORMAT[x] for x in choices(os.environ['RAW_FORMAT'], FORMATS, 'format')]
+          sdks = sorted({k for f in choices(os.environ['RAW_FORMAT'], FORMATS, 'format')
+                         for k in SDK_BY_FMT[f]})
 
           combos = [' '.join(f'{p}:{v}' for p, v in zip(projects, c))
                     for c in itertools.product(*(version_map[p] for p in projects))]
-          # One job per (arch, sdk); combos build serially inside it so the SDK
-          # image is reused while package names stay unmodified.
-          packages = ' '.join(f'luci-app-{p}' for p in projects)
-          builds = [{'id': f'{a}_{s}', 'arch': a, 'sdk': s,
-                     'combos': '|'.join(combos), 'packages': packages}
-                    for a in targets for s in sdks]
-          sources = list(dict.fromkeys(
-              f"{b['id']} {SDK_PATH[b['arch']]} {SDK_PATH[b['sdk']]}" for b in builds))
-          specs = sorted({(a, p, v) for a in targets for c in combos
+          # One job per manifest row; combos build serially inside it, reusing the SDK image with unmodified package names.
+          builds = [dict(META[k], id=k, combos='|'.join(combos),
+                         packages=' '.join(f'luci-app-{p}' for p in projects))
+                    for k in sorted(META)
+                    if META[k]['arch'] in targets and META[k]['sdk'] in sdks]
+          if not builds:
+              raise SystemExit('::error::no SDK matches the selected arch/format')
+          sources = [f"{b['id']} {b['target']} {b['ver']}" for b in builds]
+          specs = sorted({(b['goarch'], p, v) for b in builds for c in combos
                           for p, v in dict(s.split(':') for s in c.split()).items()})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write(f'builds={json.dumps(builds, separators=(",", ":"))}\n')
@@ -208,13 +226,12 @@ jobs:
         run: |
           set -eu
           MIRRORS="https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org"
-          clean() { rm -f "$d"/sha256sums "$d"/sums "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2; }
           while read -r id target ver; do
             [ -n "$id" ] || continue
             d="Openwrt/.sdk/$id"; mkdir -p "$d"
             base="releases/$ver/targets/$target"
             for src in "$SDK_RELEASE" $MIRRORS; do
-              clean
+              rm -f "$d"/sha256sums "$d"/sums "$d"/*.tar.xz "$d"/*.tar.zst "$d"/*.aria2
               if [ "$src" = "$SDK_RELEASE" ]; then
                 sums=sums; surl="$SDK_RELEASE/${id}__sums"; pre="$SDK_RELEASE/${id}__"
               else
@@ -236,9 +253,8 @@ jobs:
           d=Openwrt/.sdk/tarballs; mkdir -p "$d"
           while read -r arch p v; do
             [ -n "$arch" ] || continue
-            sdkarch=$([ "$arch" = x86_64 ] && echo x86_64 || echo aarch64)
             u=${p^^}; mf="Openwrt/luci-app-$p/Makefile"; tmp=$(mktemp)
-            echo "ARCH:=$sdkarch" > "$tmp"
+            echo "ARCH:=$arch" > "$tmp"
             grep -E '^[A-Za-z0-9_]+[:?]?=' "$mf" | sed "s|^${u}_VERSION?=.*|${u}_VERSION:=$v|" | tr -d '\r' >> "$tmp"
             echo "print: ; @echo '\$(\$(VAR))'" >> "$tmp"
             url=$(make -s -f "$tmp" print VAR=${u}_URL)
@@ -307,10 +323,8 @@ jobs:
           COMBOS: ${{ matrix.combos }}
           PACKAGES: ${{ matrix.packages }}
           ARCH: ${{ matrix.arch }}
-          SDK: ${{ matrix.sdk }}
         run: |
           set -e
-          ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
           d="bin/packages/${ARCH}/packages_ci"
           IFS='|' read -ra CS <<< "$COMBOS"
           mkdir -p out/0; cp -a "$d"/. out/0/; rm -rf "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/logs"
@@ -322,7 +336,7 @@ jobs:
               sed -i "s|^${u}_VERSION?=.*|${u}_VERSION:=$v|" "Openwrt/luci-app-$p/Makefile"
             done
             rm -rf "$GITHUB_WORKSPACE/bin" "$GITHUB_WORKSPACE/logs"
-            sudo chown -R 1000:1000 "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/Openwrt"
+            sudo chown -R 1000:1000 "$GITHUB_WORKSPACE"
             docker run --rm -e PACKAGES="$PACKAGES" -e FEEDNAME=packages_ci \
               -v "$GITHUB_WORKSPACE":/artifacts -v "$GITHUB_WORKSPACE/Openwrt":/feed sdk
             sudo chown -R --reference="$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE"
@@ -333,12 +347,10 @@ jobs:
         env:
           CONTENT: ${{ needs.setup.outputs.content }}
           COMBOS: ${{ matrix.combos }}
-          SDK: ${{ matrix.sdk }}
+          EXT: ${{ matrix.fmt }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -e
-          ext=ipk; [ "$SDK" = 'openwrt-24.10' ] || ext=apk
-          echo "EXT=$ext" >> "$GITHUB_ENV"
           IFS='|' read -ra CS <<< "$COMBOS"
           for i in "${!CS[@]}"; do
             d="out/$i"
@@ -346,21 +358,21 @@ jobs:
               p=${spec%%:*}; v=${spec##*:}
               f="Openwrt/luci-app-$p/Makefile"
               pv=$(awk -F:= '/^PKG_VERSION:=/{v=$2} /^PKG_RELEASE:=/{r=$2} END{print v"-r"r}' "$f" | tr -d '\r')
-              if [ "$CONTENT" = core ]; then rm -f "$d"/luci-app-"$p"[_-]*."$ext"
-              elif [ "$CONTENT" = luci ]; then rm -f "$d"/"$p"[_-]*."$ext"; fi
-              for fn in "$d"/luci-app-"$p"[_-]*."$ext"; do
+              if [ "$CONTENT" = core ]; then rm -f "$d"/luci-app-"$p"[_-]*."$EXT"
+              elif [ "$CONTENT" = luci ]; then rm -f "$d"/"$p"[_-]*."$EXT"; fi
+              for fn in "$d"/luci-app-"$p"[_-]*."$EXT"; do
                 [ -e "$fn" ] || continue
-                [ "${fn##*/}" = "luci-app-${p}_${pv}.${ext}" ] && continue
-                mv -f "$fn" "$d/luci-app-${p}_${pv}.${ext}"
+                [ "${fn##*/}" = "luci-app-${p}_${pv}.${EXT}" ] && continue
+                mv -f "$fn" "$d/luci-app-${p}_${pv}.${EXT}"
               done
-              for fn in "$d"/"$p"[_-]*."$ext"; do
+              for fn in "$d"/"$p"[_-]*."$EXT"; do
                 [ -e "$fn" ] || continue
-                [ "${fn##*/}" = "${p}_V${v}_${ARCH}.${ext}" ] && continue
+                [ "${fn##*/}" = "${p}_V${v}_${ARCH}.${EXT}" ] && continue
                 case "${fn##*/}" in
                   *"$v"*) ;;
                   *) echo "::error::core package ${fn##*/} is not version $v"; exit 1 ;;
                 esac
-                mv -f "$fn" "$d/${p}_V${v}_${ARCH}.${ext}"
+                mv -f "$fn" "$d/${p}_V${v}_${ARCH}.${EXT}"
               done
             done
           done
@@ -368,7 +380,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: build_${{ matrix.id }}_${{ needs.setup.outputs.content }}_${{ env.EXT }}
+          name: build_${{ matrix.id }}_${{ needs.setup.outputs.content }}_${{ matrix.fmt }}
           path: out
           if-no-files-found: ignore
           overwrite: true
@@ -393,7 +405,7 @@ jobs:
           import glob, json, os, zipfile
           builds = json.loads(os.environ['BUILDS'])
           content = os.environ['CONTENT']
-          ext = lambda b: 'ipk' if b['sdk'] == 'openwrt-24.10' else 'apk'
+          ext = lambda b: b['fmt']
           combos = lambda b: [dict(s.split(':') for s in c.split())
                               for c in b['combos'].split('|')]
           dirs = [(d, next((b for b in builds

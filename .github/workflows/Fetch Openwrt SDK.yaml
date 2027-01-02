@@ -18,8 +18,11 @@ env:
     --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false
     --disable-ipv6 --min-split-size=4M
   SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
-  VER_2410: 24.10.8
-  VER_2512: 25.12.7
+  SDK_MATRIX: |
+    x86_64_openwrt-24.10 24.10.8 x86/64
+    aarch64_generic_openwrt-24.10 24.10.8 armsr/armv8
+    x86_64_openwrt-25.12 25.12.7 x86/64
+    aarch64_generic_openwrt-25.12 25.12.7 armsr/armv8
 
 jobs:
   fetch:
@@ -34,7 +37,7 @@ jobs:
           : > "$TMP/manifest"
           while read -r id ver target; do
             [ -n "$id" ] || continue
-            d="$TMP/$id"; mkdir -p "$d"; ok=0
+            d="$TMP/$id"; mkdir -p "$d"
             for src in $SOURCES; do
               base="$src/releases/$ver/targets/$target"
               rm -f "$d/sha256sums" "$d"/*.aria2 "$d"/*.tar.zst "$d"/*.tar.xz
@@ -49,15 +52,10 @@ jobs:
               cp -f "$d/$name" "$OUT/${id}__${name}"
               cp -f "$d/sums" "$OUT/${id}__sums"
               echo "$id: $name verified ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
-              ok=1; break
+              continue 2
             done
-            [ "$ok" = 1 ] || { echo "::error::SDK download/verify failed for $id"; exit 1; }
-          done <<EOF
-          x86_64_openwrt-24.10 $VER_2410 x86/64
-          aarch64_generic_openwrt-24.10 $VER_2410 armsr/armv8
-          x86_64_openwrt-25.12 $VER_2512 x86/64
-          aarch64_generic_openwrt-25.12 $VER_2512 armsr/armv8
-          EOF
+            echo "::error::SDK download/verify failed for $id"; exit 1
+          done <<< "$SDK_MATRIX"
           {
             echo "# OpenWrt SDK cache"
             echo "# generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
