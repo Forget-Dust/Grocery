@@ -43,16 +43,28 @@ jobs:
     timeout-minutes: 10
     outputs:
       images: ${{ steps.m.outputs.images }}
+      digest: ${{ steps.m.outputs.digest }}
     steps:
       - name: Fetch SDK manifest
         id: m
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          gh release download "$SDK_TAG" -p sdk-cache.txt -D . --clobber
+          gh release download "$SDK_TAG" -p sdk-cache.txt -D . --clobber || \
+            { echo '::warning::no sdk-cache.txt, skip'; echo 'images=[]' >> "$GITHUB_OUTPUT"; exit 0; }
           grep -v '^#' sdk-cache.txt >> "$GITHUB_STEP_SUMMARY"
+          # 只取决定固件内容的前 5 列；source 列会随网络抖动，不入校验
+          cur=$(awk '!/^#/{print $1,$2,$3,$4,$5}' sdk-cache.txt | sha256sum | cut -d' ' -f1)
+          old=$(gh release download "$RELEASE_TAG" -p images-manifest.sha -D . --clobber 2>/dev/null && cat images-manifest.sha || true)
+          if [ "$EVENT" = workflow_run ] && [ "$old" = "$cur" ]; then
+            echo "====>SDK manifest unchanged ($cur), skip"
+            echo 'images=[]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "digest=$cur" >> "$GITHUB_OUTPUT"
           python3 - <<'PY'
           import json, os
           srcs = os.environ['SOURCES'].split()
@@ -196,6 +208,8 @@ jobs:
       - name: Publish to release
         env:
           RECREATE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_overwrite }}
+          DIGEST: ${{ needs.setup.outputs.digest }}
+          BUILDS_OK: ${{ needs.build.result }}
         run: |
           set -euo pipefail
           mapfile -t files < <(find dist -type f 2>/dev/null | sort)
@@ -204,3 +218,6 @@ jobs:
           gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
             gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
           gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
+          [ "$BUILDS_OK" = success ] || exit 0
+          printf '%s\n' "$DIGEST" > images-manifest.sha
+          gh release upload "$RELEASE_TAG" images-manifest.sha --clobber

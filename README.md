@@ -1,4 +1,5 @@
 ## 目录结构
+
 ```
 Grocery/
 ├── .gitattributes                  Git 行尾归一化（* text=auto）
@@ -21,6 +22,7 @@ Grocery/
 ```
 
 ## 工作流一览
+
 | 工作流 | 作用 | 输入 |
 |---|---|---|
 | Build Docker Images | 构建镜像，按需推送 `ghcr.io/forget-dust/grocery` | `dockerfile`、`platforms`、`tag`、`push_image` |
