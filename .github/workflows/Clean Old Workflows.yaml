@@ -1,0 +1,47 @@
+name: Clean Old Workflows
+
+on:
+  schedule:
+    - cron: '0 17 * * *'   # 01:00 Beijing time (UTC+8), after the SDK fetch
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+concurrency:
+  group: clean-old-workflows
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep only the latest successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          repo = os.environ['GITHUB_REPOSITORY']
+          current = int(os.environ['CURRENT'])
+          out = subprocess.check_output([
+              'gh', 'api', '--paginate',
+              f'repos/{repo}/actions/runs?per_page=100',
+              '--jq', '.workflow_runs[] | {id, conclusion, status}'
+          ], text=True)
+          runs = [json.loads(line) for line in out.splitlines() if line.strip()]
+          keep = max((r['id'] for r in runs if r['conclusion'] == 'success'), default=None)
+          print(f'{len(runs)} runs, keep successful #{keep}, skip current #{current}')
+          for r in runs:
+              rid = r['id']
+              if rid == current or rid == keep:
+                  continue
+              p = subprocess.run(['gh', 'api', '-X', 'DELETE',
+                                  f'repos/{repo}/actions/runs/{rid}'],
+                                 capture_output=True, text=True)
+              if p.returncode:
+                  print(f'  keep #{rid} ({r["status"]}): {p.stderr.strip()[:120]}')
+              else:
+                  print(f'  deleted #{rid} ({r["conclusion"] or r["status"]})')
+          PY

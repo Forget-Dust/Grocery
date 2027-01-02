@@ -1,0 +1,77 @@
+name: Fetch Openwrt SDK
+
+on:
+  schedule:
+    - cron: '0 16 * * *'   # 00:00 Beijing time (UTC+8)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fetch-openwrt-sdk
+
+env:
+  ARIA_OPTS: >-
+    -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false
+    --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15
+    --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false
+    --disable-ipv6 --min-split-size=4M
+  SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
+  VER_2410: 24.10.8
+  VER_2512: 25.12.7
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Fetch SDK archives
+        run: |
+          set -euo pipefail
+          OUT=out; mkdir -p "$OUT"
+          TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+          : > "$TMP/manifest"
+          while read -r id ver target; do
+            [ -n "$id" ] || continue
+            d="$TMP/$id"; mkdir -p "$d"; ok=0
+            for src in $SOURCES; do
+              base="$src/releases/$ver/targets/$target"
+              rm -f "$d/sha256sums" "$d"/*.aria2 "$d"/*.tar.zst "$d"/*.tar.xz
+              timeout 600 aria2c $ARIA_OPTS -d "$d" -o sha256sums "$base/sha256sums" || continue
+              name=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "$d/sha256sums")
+              [ -n "$name" ] || { echo "::warning::$id: no SDK entry in sha256sums ($src)"; continue; }
+              grep -F "*$name" "$d/sha256sums" > "$d/sums"
+              timeout 600 aria2c $ARIA_OPTS -d "$d" -o "$name" "$base/$name" || continue
+              (cd "$d" && sha256sum -c sums) || continue
+              sum=$(cut -d' ' -f1 "$d/sums")
+              echo "$id  $ver  $target  $name  $sum  $src" >> "$TMP/manifest"
+              cp -f "$d/$name" "$OUT/${id}__${name}"
+              cp -f "$d/sums" "$OUT/${id}__sums"
+              echo "$id: $name verified ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
+              ok=1; break
+            done
+            [ "$ok" = 1 ] || { echo "::error::SDK download/verify failed for $id"; exit 1; }
+          done <<EOF
+          x86_64_openwrt-24.10 $VER_2410 x86/64
+          aarch64_generic_openwrt-24.10 $VER_2410 armsr/armv8
+          x86_64_openwrt-25.12 $VER_2512 x86/64
+          aarch64_generic_openwrt-25.12 $VER_2512 armsr/armv8
+          EOF
+          {
+            echo "# OpenWrt SDK cache"
+            echo "# generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo "# id  version  target  archive  sha256  source"
+            cat "$TMP/manifest"
+          } > "$OUT/sdk-cache.txt"
+
+      - name: Publish to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: Fetch_Openwrt_SDK--06205639
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "$TAG" --notes "Pinned OpenWrt SDK archives, refreshed daily at 00:00 CST"
+          gh release upload "$TAG" out/* --clobber

@@ -6,6 +6,8 @@ Init() {
 	Versions=(24 25)
 	Targets=(x86/64 armsr/armv8)
 	Releases_Url="https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases"
+	Sdk_Release_Tag="Fetch_Openwrt_SDK--06205639"
+	Sdk_Mirrors="https://mirrors.cloud.tencent.com/openwrt/releases https://mirror.sjtu.edu.cn/openwrt/releases https://mirror.sustech.edu.cn/openwrt/releases https://downloads.cdn.openwrt.org/releases https://downloads.openwrt.org/releases"
 	Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
 	Curl="curl -sfSL --retry 3 --retry-all-errors --retry-delay 5"; Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
 	Download="aria2c -c -R -x 16 -s 16 -j 10 --file-allocation=none --check-certificate=false --max-tries=0 --retry-wait=5 --timeout=30 --connect-timeout=15 --lowest-speed-limit=1K --max-file-not-found=3 --auto-file-renaming=false --disable-ipv6 --min-split-size=4M"
@@ -60,9 +62,34 @@ EOF
 }
 
 Compile_Third_Party_Packages() {
-	local Sdk Cache="${Work_Dir}/.third_party_${Key}" Sdk_Dir="${Work_Dir}/.sdk_${Key}" Feed="${Work_Dir}/.feeds_${Version}" Old="$(pwd)" List Dir; [[ -n "$(ls -A "${Cache}" 2>/dev/null)" ]] && return 0
-	cd "${Work_Dir}" || return 1; Dir="${Work_Dir}/.dir_${Key}"; [[ -s "${Dir}" ]] || ${Curl} "${Releases_Url}/${Version}/targets/${Target}" > "${Dir}"; Sdk=$(grep -oP 'href="\Kopenwrt-sdk[^"]+\.tar\.zst' "${Dir}" | head -1); [[ -z "${Sdk}" ]] && { echo "====》第三方包: SDK 解析失败，跳过"; cd "${Old}"; return 1; }
-	${Download} "${Releases_Url}/${Version}/targets/${Target}/${Sdk}" || { cd "${Old}"; return 1; }; mkdir -p "${Sdk_Dir}"; tar -axf "${Sdk}" --strip-components=1 -C "${Sdk_Dir}"; rm -f "${Sdk}"; cd "${Sdk_Dir}" || { cd "${Old}"; return 1; }
+	local Sdk Cache="${Work_Dir}/.third_party_${Key}" Sdk_Dir="${Work_Dir}/.sdk_${Key}" Feed="${Work_Dir}/.feeds_${Version}" Old="$(pwd)" List Dir Id Arch Rel Tmp Src Ok; [[ -n "$(ls -A "${Cache}" 2>/dev/null)" ]] && return 0
+	cd "${Work_Dir}" || return 1
+	case "${Target}" in x86/64) Arch=x86_64 ;; armsr/armv8) Arch=aarch64_generic ;; *) Arch="" ;; esac
+	Id="${Arch}_openwrt-${Version%.*}"; Ok=0; Tmp=".sdk_sums_${Key}"
+	if [ -n "${Arch}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+		Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/${Sdk_Release_Tag}"
+		if timeout 600 ${Download} -d "${Work_Dir}" -o "${Tmp}" "${Rel}/${Id}__sums"; then
+			Sdk=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "${Tmp}")
+			case "${Sdk}" in openwrt-sdk-${Version}-*) ;; *) Sdk="" ;; esac
+			if [ -n "${Sdk}" ]; then
+				rm -f "${Sdk}" "${Sdk}.aria2"
+				timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Rel}/${Id}__${Sdk}" && grep -F "*${Sdk}" "${Tmp}" | sha256sum -c - && Ok=1 && echo "====》SDK 来自仓库发行版: ${Id}__${Sdk}"
+			fi
+		fi
+	fi
+	rm -f "${Tmp}"
+	if [ "${Ok}" = 0 ]; then
+		Dir="${Work_Dir}/.dir_${Key}"
+		for Src in ${Sdk_Mirrors} "${Releases_Url}"; do
+			[[ -s "${Dir}" ]] || ${Curl} "${Src}/${Version}/targets/${Target}" > "${Dir}"
+			Sdk=$(grep -oP 'href="\Kopenwrt-sdk[^"]+\.tar\.zst' "${Dir}" | head -1)
+			[ -n "${Sdk}" ] || { rm -f "${Dir}"; continue; }
+			rm -f "${Sdk}" "${Sdk}.aria2"
+			timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Src}/${Version}/targets/${Target}/${Sdk}" && { Ok=1; echo "====》SDK 来自镜像: ${Src}"; break; }
+		done
+	fi
+	[[ "${Ok}" = 1 ]] || { echo "====》第三方包: SDK 获取失败，跳过"; cd "${Old}"; return 1; }
+	mkdir -p "${Sdk_Dir}"; tar -axf "${Sdk}" --strip-components=1 -C "${Sdk_Dir}"; rm -f "${Sdk}"; cd "${Sdk_Dir}" || { cd "${Old}"; return 1; }
 	echo -e "\nsrc-git kenzo https://github.com/kenzok8/small-package;main" >> feeds.conf.default; [[ -f "${Feed}/kenzo.index" ]] && cp -a "${Feed}/." feeds/ || { ./scripts/feeds update -a >feeds_update.log 2>&1 || tail -30 feeds_update.log; mkdir -p "${Feed}"; cp -a feeds/. "${Feed}/"; }
 	[[ "${Target}" == "armsr/armv8" ]] && List=quickstart || List="${Third_Party_List}"; ./scripts/feeds install -d y -p kenzo ${List}; make defconfig; ${Make} $(printf 'package/feeds/kenzo/%s/compile ' ${List}); mkdir -p "${Cache}"; find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "${Cache}/" \; ; rm -rf "${Sdk_Dir}"; cd "${Old}"
 }
