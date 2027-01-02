@@ -19,15 +19,29 @@ env:
     --disable-ipv6 --min-split-size=4M
   SOURCES: https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org
   SDK_MATRIX: |
-    x86_64_openwrt-24.10 24.10.8 x86/64
-    aarch64_generic_openwrt-24.10 24.10.8 armsr/armv8
-    x86_64_openwrt-25.12 25.12.7 x86/64
-    aarch64_generic_openwrt-25.12 25.12.7 armsr/armv8
+    # ---- OpenWrt 24.10（opkg / .ipk）----
+    x86_64_openwrt-24.10 x86/64
+    mips_24kc_openwrt-24.10 ath79/generic
+    mipsel_24kc_openwrt-24.10 ramips/mt7621
+    aarch64_generic_openwrt-24.10 armsr/armv8
+    arm_cortex-a9_openwrt-24.10 bcm53xx/generic
+    aarch64_cortex-a72_openwrt-24.10 bcm27xx/bcm2711
+    aarch64_cortex-a53_openwrt-24.10 mediatek/filogic
+    arm_cortex-a7_neon-vfpv4_openwrt-24.10 ipq40xx/generic
+    # ---- OpenWrt 25.12（apk / .apk）----
+    x86_64_openwrt-25.12 x86/64
+    mips_24kc_openwrt-25.12 ath79/generic
+    mipsel_24kc_openwrt-25.12 ramips/mt7621
+    aarch64_generic_openwrt-25.12 armsr/armv8
+    arm_cortex-a9_openwrt-25.12 bcm53xx/generic
+    aarch64_cortex-a72_openwrt-25.12 bcm27xx/bcm2711
+    aarch64_cortex-a53_openwrt-25.12 mediatek/filogic
+    arm_cortex-a7_neon-vfpv4_openwrt-25.12 ipq40xx/generic
 
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 360
     steps:
       - name: Fetch SDK archives
         run: |
@@ -35,8 +49,25 @@ jobs:
           OUT=out; mkdir -p "$OUT"
           TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
           : > "$TMP/manifest"
-          while read -r id ver target; do
-            [ -n "$id" ] || continue
+          # Resolve the latest stable release per branch once; manifest stays 6 columns for consumers.
+          declare -A VER
+          while read -r id target; do
+            case "$id" in ''|\#*) continue;; esac
+            br=${id##*_openwrt-}
+            if [ -n "${VER[$br]:-}" ]; then continue; fi
+            for src in $SOURCES; do
+              curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 "$src/releases/" > "$TMP/index" || continue
+              v=$(grep -oE "${br//./\\.}\\.[0-9]+" "$TMP/index" | sort -V | tail -1 || true)
+              [ -n "$v" ] || continue
+              VER[$br]=$v
+              echo "latest $br -> $v ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
+              break
+            done
+            [ -n "${VER[$br]:-}" ] || { echo "::error::cannot resolve latest release for $br"; exit 1; }
+          done <<< "$SDK_MATRIX"
+          while read -r id target; do
+            case "$id" in ''|\#*) continue;; esac
+            ver=${VER[${id##*_openwrt-}]:-}
             d="$TMP/$id"; mkdir -p "$d"
             for src in $SOURCES; do
               base="$src/releases/$ver/targets/$target"
@@ -71,5 +102,5 @@ jobs:
         run: |
           set -euo pipefail
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "$TAG" --notes "Pinned OpenWrt SDK archives, refreshed daily at 00:00 CST"
+            gh release create "$TAG" --title "$TAG" --notes "OpenWrt SDK archives (latest stable per branch), refreshed daily at 00:00 CST"
           gh release upload "$TAG" out/* --clobber
