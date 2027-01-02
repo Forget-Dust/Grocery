@@ -206,7 +206,6 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: ${{ env.RELEASE_TAG }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -217,6 +216,6 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(find dist -type f | sort)
           [ "${#files[@]}" -gt 0 ] || { echo "::error::no images to publish"; exit 1; }
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "$TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
-          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || \
+            gh release create "$RELEASE_TAG" --title "$RELEASE_TAG" --notes "OpenWrt images, rebuilt per SDK manifest line"
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
