@@ -6,8 +6,14 @@ on:
       script:      { required: true }
       interpreter: { default: '' }
       sudo:        { default: 'auto' }
-      allow_overwrite: { type: boolean, default: true }
-      release:     { type: boolean, default: true }
+      publish:
+        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        default: true
+        type: boolean
+      allow_overwrite:
+        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
+        default: true
+        type: boolean
 
 permissions: { contents: write }
 
@@ -112,14 +118,14 @@ jobs:
           path: ${{ steps.p.outputs.out }}/**/*
 
       - name: Clean
-        if: ${{ inputs.allow_overwrite && inputs.release }}
+        if: ${{ inputs.allow_overwrite && inputs.publish }}
         env:
           TAG:      ${{ steps.p.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
 
       - name: Release
-        if: ${{ inputs.release }}
+        if: ${{ inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name:    ${{ steps.p.outputs.tag }}

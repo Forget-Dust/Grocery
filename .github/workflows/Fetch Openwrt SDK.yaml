@@ -5,7 +5,14 @@ on:
     - cron: '0 16 * * *'   # 00:00 Beijing time (UTC+8)
   workflow_dispatch:
     inputs:
-      allow_overwrite: { type: boolean, default: true }
+      publish:
+        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        default: true
+        type: boolean
+      allow_overwrite:
+        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -54,10 +61,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         run: |
           set -euo pipefail
-          gh release view "$SDK_TAG" >/dev/null 2>&1 || \
-            gh release create "$SDK_TAG" --title "$SDK_TAG" --notes "OpenWrt SDK archives (latest stable per branch), refreshed daily at 00:00 CST"
+          if [ "$PUBLISH" = true ]; then
+            gh release view "$SDK_TAG" >/dev/null 2>&1 || \
+              gh release create "$SDK_TAG" --title "$SDK_TAG" --notes "OpenWrt SDK archives (latest stable per branch), refreshed daily at 00:00 CST"
+          fi
           TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
           for src in $SOURCES; do
             curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 "$src/releases/" > "$TMP/index" && break
@@ -139,6 +149,7 @@ jobs:
           done
           [ -f "$OUT/manifest" ] || { echo "::error::SDK download/verify failed for $ID"; exit 1; }
       - name: Upload assets
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -186,6 +197,7 @@ jobs:
           } > sdk-cache.txt
           cat sdk-cache.txt >> "$GITHUB_STEP_SUMMARY"
       - name: Publish to release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

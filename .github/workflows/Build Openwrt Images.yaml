@@ -6,7 +6,14 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
-      allow_overwrite: { type: boolean, default: true }
+      publish:
+        description: 'Publish artifacts to a GitHub Release (uncheck to keep them as Actions artifacts only)'
+        default: true
+        type: boolean
+      allow_overwrite:
+        description: 'Overwrite same-named release assets (uncheck to keep existing ones and upload only new files)'
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -123,7 +130,9 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -d y -p kenzo $THIRD_PARTY_LIST
           make defconfig
-          make -j$(nproc) $(printf 'package/feeds/kenzo/%s/compile ' $THIRD_PARTY_LIST)
+          for p in $THIRD_PARTY_LIST; do
+            make -j$(nproc) "package/feeds/kenzo/$p/compile" || make -j1 V=s "package/feeds/kenzo/$p/compile"
+          done
           find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "$W/third_party/" \;
           cd "$W"; rm -rf .sdk
 
@@ -182,6 +191,7 @@ jobs:
 
   publish:
     name: Publish images
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
     needs: [setup, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
