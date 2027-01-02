@@ -39,62 +39,14 @@ env:
     arm_cortex-a7_neon-vfpv4_openwrt-25.12 ipq40xx/generic
 
 jobs:
-  fetch:
+  setup:
+    name: Resolve matrix
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
     steps:
-      - name: Fetch SDK archives
-        run: |
-          set -euo pipefail
-          OUT=out; mkdir -p "$OUT"
-          TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-          : > "$TMP/manifest"
-          # Resolve the latest stable release per branch once; manifest stays 6 columns for consumers.
-          declare -A VER
-          while read -r id target; do
-            case "$id" in ''|\#*) continue;; esac
-            br=${id##*_openwrt-}
-            if [ -n "${VER[$br]:-}" ]; then continue; fi
-            for src in $SOURCES; do
-              curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 "$src/releases/" > "$TMP/index" || continue
-              v=$(grep -oE "${br//./\\.}\\.[0-9]+" "$TMP/index" | sort -V | tail -1 || true)
-              [ -n "$v" ] || continue
-              VER[$br]=$v
-              echo "latest $br -> $v ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
-              break
-            done
-            [ -n "${VER[$br]:-}" ] || { echo "::error::cannot resolve latest release for $br"; exit 1; }
-          done <<< "$SDK_MATRIX"
-          while read -r id target; do
-            case "$id" in ''|\#*) continue;; esac
-            ver=${VER[${id##*_openwrt-}]:-}
-            d="$TMP/$id"; mkdir -p "$d"
-            for src in $SOURCES; do
-              base="$src/releases/$ver/targets/$target"
-              rm -f "$d/sha256sums" "$d"/*.aria2 "$d"/*.tar.zst "$d"/*.tar.xz
-              timeout 600 aria2c $ARIA_OPTS -d "$d" -o sha256sums "$base/sha256sums" || continue
-              name=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "$d/sha256sums")
-              [ -n "$name" ] || { echo "::warning::$id: no SDK entry in sha256sums ($src)"; continue; }
-              grep -F "*$name" "$d/sha256sums" > "$d/sums"
-              timeout 600 aria2c $ARIA_OPTS -d "$d" -o "$name" "$base/$name" || continue
-              (cd "$d" && sha256sum -c sums) || continue
-              sum=$(cut -d' ' -f1 "$d/sums")
-              echo "$id  $ver  $target  $name  $sum  $src" >> "$TMP/manifest"
-              cp -f "$d/$name" "$OUT/${id}__${name}"
-              cp -f "$d/sums" "$OUT/${id}__sums"
-              echo "$id: $name verified ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
-              continue 2
-            done
-            echo "::error::SDK download/verify failed for $id"; exit 1
-          done <<< "$SDK_MATRIX"
-          {
-            echo "# OpenWrt SDK cache"
-            echo "# generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-            echo "# id  version  target  archive  sha256  source"
-            cat "$TMP/manifest"
-          } > "$OUT/sdk-cache.txt"
-
-      - name: Publish to release
+      - name: Ensure SDK release exists
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -103,4 +55,110 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" --title "$TAG" --notes "OpenWrt SDK archives (latest stable per branch), refreshed daily at 00:00 CST"
-          gh release upload "$TAG" out/* --clobber
+      - name: Resolve latest versions and matrix
+        id: m
+        run: |
+          set -euo pipefail
+          TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+          for src in $SOURCES; do
+            curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 "$src/releases/" > "$TMP/index" && break
+          done
+          [ -s "$TMP/index" ] || { echo "::error::cannot fetch releases index"; exit 1; }
+          python3 - "$TMP/index" <<'PY'
+          import json, os, re, sys
+          index = open(sys.argv[1]).read()
+          rows, branches = [], set()
+          for line in os.environ['SDK_MATRIX'].splitlines():
+              line = line.strip()
+              if not line or line.startswith('#'):
+                  continue
+              ident, target = line.split()
+              branches.add(ident.rsplit('_openwrt-', 1)[1])
+              rows.append((ident, target))
+          VER = {}
+          for br in sorted(branches):
+              nums = [int(n) for n in re.findall(re.escape(br) + r'\.(\d+)/', index)]
+              if not nums:
+                  raise SystemExit(f'::error::cannot resolve latest release for {br}')
+              VER[br] = f'{br}.{max(nums)}'
+              print(f'latest {br} -> {VER[br]}', file=open(os.environ['GITHUB_STEP_SUMMARY'], 'a'))
+          matrix = [{'id': i, 'target': t, 'ver': VER[i.rsplit('_openwrt-', 1)[1]]} for i, t in rows]
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write('matrix=' + json.dumps(matrix, separators=(',', ':')) + '\n')
+          PY
+
+  fetch:
+    name: Fetch ${{ matrix.id }}
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.matrix) }}
+    steps:
+      - name: Download and verify SDK
+        env:
+          ID: ${{ matrix.id }}
+          TARGET: ${{ matrix.target }}
+          VER: ${{ matrix.ver }}
+        run: |
+          set -euo pipefail
+          OUT=out; mkdir -p "$OUT"
+          TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+          for src in $SOURCES; do
+            base="$src/releases/$VER/targets/$TARGET"
+            rm -f "$TMP/sha256sums" "$TMP"/*.aria2 "$TMP"/*.tar.zst "$TMP"/*.tar.xz
+            timeout 600 aria2c $ARIA_OPTS -d "$TMP" -o sha256sums "$base/sha256sums" || continue
+            name=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "$TMP/sha256sums")
+            [ -n "$name" ] || { echo "::warning::$ID: no SDK entry in sha256sums ($src)"; continue; }
+            grep -F "*$name" "$TMP/sha256sums" > "$TMP/sums"
+            timeout 600 aria2c $ARIA_OPTS -d "$TMP" -o "$name" "$base/$name" || continue
+            (cd "$TMP" && sha256sum -c sums) || continue
+            echo "$ID  $VER  $TARGET  $name  $(cut -d' ' -f1 "$TMP/sums")  $src" > "$OUT/manifest"
+            cp -f "$TMP/$name" "$OUT/${ID}__${name}"
+            cp -f "$TMP/sums" "$OUT/${ID}__sums"
+            echo "$ID: $name verified ($src)" | tee -a "$GITHUB_STEP_SUMMARY"
+            break
+          done
+          [ -f "$OUT/manifest" ] || { echo "::error::SDK download/verify failed for $ID"; exit 1; }
+      - name: Upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: Fetch_Openwrt_SDK
+          ID: ${{ matrix.id }}
+        run: gh release upload "$TAG" out/"$ID"__* --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manifest_${{ matrix.id }}
+          path: out/manifest
+          retention-days: 1
+
+  publish:
+    name: Publish manifest
+    needs: [setup, fetch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: manifest_*
+          path: manifests
+      - name: Build sdk-cache.txt
+        run: |
+          set -euo pipefail
+          {
+            echo '# OpenWrt SDK cache'
+            echo "# generated: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo '# id  version  target  archive  sha256  source'
+            cat manifests/*/manifest | sort
+          } > sdk-cache.txt
+          cat sdk-cache.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: Fetch_Openwrt_SDK
+        run: gh release upload "$TAG" sdk-cache.txt --clobber
