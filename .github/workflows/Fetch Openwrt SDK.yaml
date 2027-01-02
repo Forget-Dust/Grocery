@@ -146,10 +146,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ID: ${{ matrix.id }}
-        run: |
-          set -euo pipefail
-          files=( out/"$ID"__* )
-          gh release upload "$SDK_TAG" "${files[@]}" --clobber
+        run: gh release upload "$SDK_TAG" out/"$ID"__* --clobber
       - uses: actions/upload-artifact@v7
         with:
           name: manifest_${{ matrix.id }}
@@ -178,6 +175,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh release upload "$SDK_TAG" sdk-cache.txt --clobber
+        run: gh release upload "$SDK_TAG" sdk-cache.txt --clobber
