@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish to a GitHub Release when done (uncheck to skip release)'
+        description: 'GitHub Release (uncheck: artifacts only)'
         default: true
         type: boolean
       allow_overwrite:
-        description: 'Delete the old release and tag before publishing (unchecked: overwrite same-named assets only)'
+        description: 'Release + tag rebuild (uncheck: keep old assets)'
         default: false
         type: boolean
 
