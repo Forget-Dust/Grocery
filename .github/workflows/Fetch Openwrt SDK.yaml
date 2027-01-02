@@ -51,6 +51,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      changed: ${{ steps.m.outputs.changed }}
+      digest: ${{ steps.m.outputs.digest }}
     steps:
       - name: Resolve latest versions and matrix
         id: m
@@ -59,6 +61,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
           RECREATE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_overwrite }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           if [ "$PUBLISH" = true ]; then
@@ -71,8 +74,10 @@ jobs:
             curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 "$src/releases/" > "$TMP/index" && break
           done
           [ -s "$TMP/index" ] || { echo "::error::cannot fetch releases index"; exit 1; }
+          export OLD_SHA="$(gh release download "$SDK_TAG" -p sdk-matrix.sha -D "$TMP" --clobber 2>/dev/null \
+            && cat "$TMP/sdk-matrix.sha" || true)"
           python3 - "$TMP/index" <<'PY'
-          import json, os, re, sys
+          import json, os, re, sys, hashlib
           index = open(sys.argv[1]).read()
           srcs = os.environ['SOURCES'].split()
           rows = [l.split() for l in os.environ['SDK_MATRIX'].splitlines()
@@ -84,12 +89,22 @@ jobs:
                   raise SystemExit(f'::error::cannot resolve latest release for {br}')
               VER[br] = f'{br}.{max(nums)}'
               print(f'latest {br} -> {VER[br]}', file=open(os.environ['GITHUB_STEP_SUMMARY'], 'a'))
-          # 按行轮转起始源，各组均衡分散到镜像/官方，失败时仍遍历全表兜底
-          matrix = [{'id': i, 'target': t, 'ver': VER[i.rsplit('_openwrt-', 1)[1]],
-                     'srcs': ' '.join(srcs[n % len(srcs):] + srcs[:n % len(srcs)])}
-                    for n, (i, t) in enumerate(rows)]
+          rows = [(i, t, VER[i.rsplit('_openwrt-', 1)[1]]) for i, t in rows]
+          digest = hashlib.sha256('|'.join(' '.join(r) for r in rows).encode()).hexdigest()
+          # 定时分支判定两种动作：无更新则空矩阵，整条链只跑一个 setup job
+          if os.environ['EVENT'] == 'schedule' and os.environ.get('OLD_SHA') == digest:
+              matrix, changed = [], 'false'
+              print(f'no SDK update ({digest}), skip',
+                    file=open(os.environ['GITHUB_STEP_SUMMARY'], 'a'))
+          else:
+              changed = 'true'
+              # 按行轮转起始源，各组均衡分散到镜像/官方，失败时仍遍历全表兜底
+              matrix = [{'id': i, 'target': t, 'ver': v,
+                         'srcs': ' '.join(srcs[n % len(srcs):] + srcs[:n % len(srcs)])}
+                        for n, (i, t, v) in enumerate(rows)]
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('matrix=' + json.dumps(matrix, separators=(',', ':')) + '\n')
+              f.write(f'changed={changed}\ndigest={digest}\n')
           PY
 
   fetch:
@@ -156,6 +171,7 @@ jobs:
   publish:
     name: Publish manifest
     needs: [setup, fetch]
+    if: ${{ needs.setup.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -175,4 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$SDK_TAG" sdk-cache.txt --clobber
+          DIGEST: ${{ needs.setup.outputs.digest }}
+        run: |
+          printf '%s\n' "$DIGEST" > sdk-matrix.sha
+          gh release upload "$SDK_TAG" sdk-cache.txt sdk-matrix.sha --clobber

@@ -1,6 +1,9 @@
 name: Build Openwrt Packages
 
 on:
+  workflow_run:
+    workflows: ["Fetch Openwrt SDK"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       project:
@@ -49,6 +52,7 @@ env:
 jobs:
   setup:
     name: Parse inputs
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     env:
       ARIA_OPTS: >-
@@ -60,24 +64,45 @@ jobs:
       builds: ${{ steps.parse.outputs.builds }}
       content: ${{ steps.parse.outputs.content }}
       sdk_key: ${{ steps.parse.outputs.sdk_key }}
+      digest: ${{ steps.m.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
       - name: Fetch SDK manifest
+        id: m
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release download Fetch_Openwrt_SDK -p sdk-cache.txt -D . --clobber
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          gh release download Fetch_Openwrt_SDK -p sdk-cache.txt -D . --clobber || \
+            { echo '::warning::no sdk-cache.txt, skip'; echo 'changed=false' >> "$GITHUB_OUTPUT"; exit 0; }
+          cur=$(awk '!/^#/{print $1,$2,$3,$4,$5}' sdk-cache.txt | sha256sum | cut -d' ' -f1)
+          old=$(gh release download Openwrt_Packages -p packages-manifest.sha -D . --clobber 2>/dev/null && cat packages-manifest.sha || true)
+          if [ "$EVENT" = workflow_run ] && [ "$old" = "$cur" ]; then
+            echo "====>SDK manifest unchanged ($cur), skip"
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "digest=$cur" >> "$GITHUB_OUTPUT"
       - name: Parse inputs
         id: parse
         env:
-          RAW_VERSIONS: ${{ inputs.version }}
-          RAW_PROJECT: ${{ inputs.project }}
-          RAW_ARCHS: ${{ inputs.arch }}
-          RAW_CONTENT: ${{ inputs.content }}
-          RAW_FORMAT: ${{ inputs.format }}
+          CHANGED: ${{ steps.m.outputs.changed }}
+          RAW_VERSIONS: ${{ inputs.version || 'latest' }}
+          RAW_PROJECT: ${{ inputs.project || 'all' }}
+          RAW_ARCHS: ${{ inputs.arch || 'all' }}
+          RAW_CONTENT: ${{ inputs.content || 'all' }}
+          RAW_FORMAT: ${{ inputs.format || 'all' }}
         run: |
           python3 - <<'PY'
           import json, os, re, urllib.request, itertools, time, hashlib
+
+          if os.environ['CHANGED'] == 'false':
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+                  f.write('builds=[]\ncontent=all\nsdk_key=skip\n')
+              raise SystemExit(0)
 
           # Extension: Openwrt/luci-app-<name>/Makefile needs <NAME>_VERSION?= and <NAME>_REPO:=.
           # Arch/version/format/target come solely from the Fetch_Openwrt_SDK release manifest.
@@ -223,13 +248,14 @@ jobs:
                       f"{hashlib.md5('|'.join(sources + [' '.join(s) for s in specs]).encode()).hexdigest()[:8]}\n")
           PY
       - name: Prime SDK archives
+        if: ${{ steps.parse.outputs.builds != '[]' }}
         id: sdk
         uses: actions/cache@v6
         with:
           path: Openwrt/.sdk
           key: sdk-${{ steps.parse.outputs.sdk_key }}
       - name: Fetch missing assets
-        if: ${{ steps.sdk.outputs.cache-hit != 'true' }}
+        if: ${{ steps.parse.outputs.builds != '[]' && steps.sdk.outputs.cache-hit != 'true' }}
         env:
           SOURCES: ${{ steps.parse.outputs.sdk_sources }}
           SPECS: ${{ steps.parse.outputs.tarball_specs }}
@@ -397,10 +423,11 @@ jobs:
   release:
     name: Publish packages
     needs: [setup, build]
-    if: ${{ inputs.publish }}
+    if: ${{ needs.setup.outputs.builds != '[]' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           path: dist
       - name: Create release archives
@@ -450,7 +477,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RECREATE: ${{ inputs.allow_overwrite }}
+          RECREATE: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_overwrite }}
+          DIGEST: ${{ needs.setup.outputs.digest }}
+          BUILDS_OK: ${{ needs.build.result }}
         run: |
           set -euo pipefail
           mapfile -t files < <(find . -maxdepth 1 -name 'V*_*.zip' | sort)
@@ -458,3 +487,6 @@ jobs:
           gh release view Openwrt_Packages >/dev/null 2>&1 || \
             gh release create Openwrt_Packages --title Openwrt_Packages --notes "OpenWrt package archives"
           gh release upload Openwrt_Packages "${files[@]}" --clobber
+          [ "$BUILDS_OK" = success ] || exit 0
+          printf '%s\n' "$DIGEST" > packages-manifest.sha
+          gh release upload Openwrt_Packages packages-manifest.sha --clobber
