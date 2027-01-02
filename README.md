@@ -33,6 +33,6 @@ Grocery/
 | Run Script | 执行指定脚本，产物上传 artifact 并发布 Release | `script`(必填)、`interpreter`、`sudo`、`allow_overwrite`、`release` |
 | Clean Old Workflows | 清理历史运行记录，仅保留最新成功 1 条 | 无 |
 | Fetch Openwrt SDK | 按 `SDK_MATRIX` 拉取各组 SDK 归档与校验文件，版本取各分支最新正式版，发布到 `Fetch_Openwrt_SDK` | 无 |
-| Build Openwrt Images | 用 ImageBuilder 构建固件，SDK 发行版资产清单变动时触发，发布到 `Build_Openwrt` | 无 |
+| Build Openwrt Images | 按 SDK 资产清单逐行并行用 ImageBuilder 构建固件，仅变动行重建，发布到 `Build_Openwrt` | 无 |
 | Build Openwrt Packages | 用官方 OpenWrt SDK action 构建 ipk/apk；项目由 `Openwrt/luci-app-*/Makefile` 自动发现 | `project`、`version`、`arch`、`content`、`format`、`publish` |
 | Build MacOS Images | 按 `build_type` 构建完整安装器、Recovery 镜像或两者 | `build_type`、`macos_version`、`image_format`、`exact_version` |
