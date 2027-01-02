@@ -44,8 +44,8 @@ jobs:
           [ -f "$EP" ] || { echo "::error::脚本不存在: $EP"; exit 1; }
           chmod +x "$EP"
           echo "entry=$EP" >> "$GITHUB_OUTPUT"
-          raw=$(basename "$EP" | sed 's/\.[^.]*$//' | tr -c '[:alnum:]._-' '-'); hash=$(printf '%s' "$SCRIPT" | sha256sum | cut -c1-8)
-          echo "tag=${raw}-${hash}" >> "$GITHUB_OUTPUT"
+          raw=$(printf '%s' "$(basename "$EP" | sed 's/\.[^.]*$//')" | tr -c '[:alnum:]._-' '-')
+          echo "tag=${raw}" >> "$GITHUB_OUTPUT"
           echo "out=$(cd "$(dirname "$EP")" && pwd)/out" >> "$GITHUB_OUTPUT"
 
       - name: Build

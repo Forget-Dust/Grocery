@@ -69,7 +69,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: Fetch_Openwrt_SDK--06205639
+          TAG: Fetch_Openwrt_SDK
         run: |
           set -euo pipefail
           gh release view "$TAG" >/dev/null 2>&1 || \

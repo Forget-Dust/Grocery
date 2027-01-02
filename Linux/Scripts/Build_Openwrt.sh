@@ -6,7 +6,7 @@ Init() {
 	Versions=(24 25)
 	Targets=(x86/64 armsr/armv8)
 	Releases_Url="https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases"
-	Sdk_Release_Tag="Fetch_Openwrt_SDK--06205639"
+	Sdk_Release_Tag="Fetch_Openwrt_SDK"
 	Sdk_Mirrors="https://mirrors.cloud.tencent.com/openwrt/releases https://mirror.sjtu.edu.cn/openwrt/releases https://mirror.sustech.edu.cn/openwrt/releases https://downloads.cdn.openwrt.org/releases https://downloads.openwrt.org/releases"
 	Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
 	Curl="curl -sfSL --retry 3 --retry-all-errors --retry-delay 5"; Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)

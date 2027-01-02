@@ -204,7 +204,7 @@ jobs:
         env:
           SOURCES: ${{ steps.parse.outputs.sdk_sources }}
           SPECS: ${{ steps.parse.outputs.tarball_specs }}
-          SDK_RELEASE: https://github.com/${{ github.repository }}/releases/download/Fetch_Openwrt_SDK--06205639
+          SDK_RELEASE: https://github.com/${{ github.repository }}/releases/download/Fetch_Openwrt_SDK
         run: |
           set -eu
           MIRRORS="https://mirrors.cloud.tencent.com/openwrt https://mirror.sjtu.edu.cn/openwrt https://mirror.sustech.edu.cn/openwrt https://downloads.cdn.openwrt.org https://downloads.openwrt.org"
