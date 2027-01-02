@@ -22,6 +22,9 @@ env:
   RELEASE_TAG: Build_Openwrt
   RELEASES_URL: https://mirrors.cloud.tencent.com/openwrt/releases
   SDK_MIRRORS: https://mirrors.cloud.tencent.com/openwrt/releases https://mirror.sjtu.edu.cn/openwrt/releases https://mirror.sustech.edu.cn/openwrt/releases https://downloads.cdn.openwrt.org/releases https://downloads.openwrt.org/releases
+  CURL: curl -sfSL --retry 3 --retry-all-errors --retry-delay 5
+  PACKAGES: build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget unzip python3 zstd aria2
+  THIRD_PARTY_LIST: luci-theme-argon luci-app-quickstart quickstart luci-app-store luci-lib-xterm luci-lib-taskd taskd luci-app-diskman
 
 jobs:
   setup:
@@ -59,9 +62,81 @@ jobs:
           print('images:', len(rows))
           PY
 
+  vendor:
+    name: Vendor ${{ matrix.id }}
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.images) }}
+    steps:
+      - name: Restore vendor cache
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: .third_party
+          key: openwrt-sdk-vendor-${{ matrix.key }}
+      - name: Compile third-party packages
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          VERSION: ${{ matrix.ver }}
+          TARGET: ${{ matrix.target }}
+          ID: ${{ matrix.id }}
+        run: |
+          set -e
+          Work_Dir=$(pwd)
+          Key="${VERSION}_${TARGET//\//_}"
+          Download="aria2c $ARIA_OPTS"; Make="make -j$(nproc)"
+          echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $PACKAGES
+          Cache="${Work_Dir}/.third_party"; mkdir -p "${Cache}"
+          Ok=0; Tmp=".sdk_sums_${Key}"
+          if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+            Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
+            if timeout 600 ${Download} -d "${Work_Dir}" -o "${Tmp}" "${Rel}/${ID}__sums"; then
+              Sdk=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "${Tmp}")
+              case "${Sdk}" in openwrt-sdk-${VERSION}-*) ;; *) Sdk="" ;; esac
+              if [ -n "${Sdk}" ]; then
+                rm -f "${Sdk}" "${Sdk}.aria2"
+                timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Rel}/${ID}__${Sdk}" && grep -F "*${Sdk}" "${Tmp}" | sha256sum -c - && Ok=1 && echo "====>SDK from release: ${ID}__${Sdk}"
+              fi
+            fi
+          fi
+          rm -f "${Tmp}"
+          if [ "${Ok}" = 0 ]; then
+            Dir="${Work_Dir}/.dir_${Key}"
+            for Src in ${SDK_MIRRORS} "${RELEASES_URL}"; do
+              [[ -s "${Dir}" ]] || $CURL "${Src}/${VERSION}/targets/${TARGET}" > "${Dir}"
+              Sdk=$(grep -oP 'href="\Kopenwrt-sdk[^"]+\.tar\.zst' "${Dir}" | head -1)
+              [ -n "${Sdk}" ] || { rm -f "${Dir}"; continue; }
+              rm -f "${Sdk}" "${Sdk}.aria2"
+              timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Src}/${VERSION}/targets/${TARGET}/${Sdk}" && { Ok=1; echo "====>SDK from mirror: ${Src}"; break; }
+            done
+          fi
+          [[ "${Ok}" = 1 ]] || { echo "::error::SDK fetch failed for ${ID}"; exit 1; }
+          Sdk_Dir="${Work_Dir}/.sdk_${Key}"; mkdir -p "${Sdk_Dir}"
+          tar -axf "${Sdk}" --strip-components=1 -C "${Sdk_Dir}"; rm -f "${Sdk}"; cd "${Sdk_Dir}"
+          echo -e "\nsrc-git kenzo https://github.com/kenzok8/small-package;main" >> feeds.conf.default
+          ./scripts/feeds update -a >feeds_update.log 2>&1 || tail -30 feeds_update.log
+          ./scripts/feeds install -d y -p kenzo $THIRD_PARTY_LIST; make defconfig
+          ${Make} $(printf 'package/feeds/kenzo/%s/compile ' $THIRD_PARTY_LIST)
+          find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "${Cache}/" \;
+          rm -rf "${Sdk_Dir}"
+          [ -n "$(ls -A "${Cache}")" ] || { echo "::error::no third-party packages for ${ID}"; exit 1; }
+          echo "====>Vendor ${ID}: $(find "${Cache}" -type f | wc -l) packages"
+      - name: Upload vendor packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: vendor_${{ matrix.id }}
+          path: .third_party
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Build ${{ matrix.id }}
-    needs: setup
+    needs: [setup, vendor]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -76,6 +151,12 @@ jobs:
         with:
           path: out
           key: openwrt-image-${{ matrix.key }}
+      - name: Download vendor packages
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: vendor_${{ matrix.id }}
+          path: .vendor
       - name: Build images
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         env:
@@ -88,53 +169,18 @@ jobs:
           Work_Dir=$(pwd)
           Key="${VERSION}_${TARGET//\//_}"
           Third_Party_I18n="luci-i18n-argon-config-zh-cn luci-i18n-quickstart-zh-cn luci-i18n-diskman-zh-cn"
-          Curl="curl -sfSL --retry 3 --retry-all-errors --retry-delay 5"; Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
+          Make="make -j$(nproc)"; D=$(TZ='CST-8' date +%y.%m.%d)
           Download="aria2c $ARIA_OPTS"
           Online_Packages="luci luci-ssl luci-compat luci-i18n-base-zh-cn luci-i18n-package-manager-zh-cn luci-i18n-dockerman-zh-cn"
-          Packages=(build-essential file libncurses-dev zlib1g-dev gawk git gettext libssl-dev xsltproc rsync wget unzip python3 zstd aria2)
-          Third_Party_List="luci-theme-argon luci-app-quickstart quickstart luci-app-store luci-lib-xterm luci-lib-taskd taskd luci-app-diskman"
 
-          echo "====>Install Packages..."; sudo apt-get install -y --fix-missing ${Packages[@]}
+          echo "====>Install Packages..."; sudo apt-get install -y --fix-missing $PACKAGES
 
-          Compile_Third_Party_Packages() {
-            local Sdk Cache="${Work_Dir}/.third_party_${Key}" Sdk_Dir="${Work_Dir}/.sdk_${Key}" Feed="${Work_Dir}/.feeds_${Key}" Old="$(pwd)" List Tmp Src Ok
-            [[ -n "$(ls -A "${Cache}" 2>/dev/null)" ]] && return 0
-            cd "${Work_Dir}" || return 1
-            Ok=0; Tmp=".sdk_sums_${Key}"
-            if [ -n "${GITHUB_REPOSITORY:-}" ]; then
-              Rel="https://github.com/${GITHUB_REPOSITORY}/releases/download/$SDK_TAG"
-              if timeout 600 ${Download} -d "${Work_Dir}" -o "${Tmp}" "${Rel}/${ID}__sums"; then
-                Sdk=$(awk -F'*' '/\*openwrt-sdk.*\.tar\.(xz|zst)$/{print $2; exit}' "${Tmp}")
-                case "${Sdk}" in openwrt-sdk-${VERSION}-*) ;; *) Sdk="" ;; esac
-                if [ -n "${Sdk}" ]; then
-                  rm -f "${Sdk}" "${Sdk}.aria2"
-                  timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Rel}/${ID}__${Sdk}" && grep -F "*${Sdk}" "${Tmp}" | sha256sum -c - && Ok=1 && echo "====>SDK from release: ${ID}__${Sdk}"
-                fi
-              fi
-            fi
-            rm -f "${Tmp}"
-            if [ "${Ok}" = 0 ]; then
-              Dir="${Work_Dir}/.dir_${Key}"
-              for Src in ${SDK_MIRRORS} "${RELEASES_URL}"; do
-                [[ -s "${Dir}" ]] || ${Curl} "${Src}/${VERSION}/targets/${TARGET}" > "${Dir}"
-                Sdk=$(grep -oP 'href="\Kopenwrt-sdk[^"]+\.tar\.zst' "${Dir}" | head -1)
-                [ -n "${Sdk}" ] || { rm -f "${Dir}"; continue; }
-                rm -f "${Sdk}" "${Sdk}.aria2"
-                timeout 600 ${Download} -d "${Work_Dir}" -o "${Sdk}" "${Src}/${VERSION}/targets/${TARGET}/${Sdk}" && { Ok=1; echo "====>SDK from mirror: ${Src}"; break; }
-              done
-            fi
-            [[ "${Ok}" = 1 ]] || { echo "====>third-party: SDK fetch failed, skip"; cd "${Old}"; return 1; }
-            mkdir -p "${Sdk_Dir}"; tar -axf "${Sdk}" --strip-components=1 -C "${Sdk_Dir}"; rm -f "${Sdk}"; cd "${Sdk_Dir}" || { cd "${Old}"; return 1; }
-            echo -e "\nsrc-git kenzo https://github.com/kenzok8/small-package;main" >> feeds.conf.default; [[ -f "${Feed}/kenzo.index" ]] && cp -a "${Feed}/." feeds/ || { ./scripts/feeds update -a >feeds_update.log 2>&1 || tail -30 feeds_update.log; mkdir -p "${Feed}"; cp -a feeds/. "${Feed}/"; }
-            List="${Third_Party_List}"; ./scripts/feeds install -d y -p kenzo ${List}; make defconfig; ${Make} $(printf 'package/feeds/kenzo/%s/compile ' ${List}); mkdir -p "${Cache}"; find bin -type f \( -name '*.ipk' -o -name '*.apk' \) -exec cp -f {} "${Cache}/" \; ; rm -rf "${Sdk_Dir}"; cd "${Old}"
-          }
           Download_Third_Party_Packages() {
-            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/.third_party_${Key}"
+            Third_Party_Packages=""; local Ext Assets Url Pkg Cache="${Work_Dir}/.vendor"
             [[ -f repositories.conf ]] && Ext=ipk || Ext=apk
-            Compile_Third_Party_Packages || return 0
             Assets=$(find "${Cache}" -type f -name "*.${Ext}" 2>/dev/null)
             [[ -z "${Assets}" ]] && { echo "====>third-party: empty output, skip"; return 0; }
-            mkdir -p packages; for Pkg in $(printf '%s\n' ${Third_Party_List} ${Third_Party_I18n} | awk '{print length($0), $0}' | sort -nr | awk '{print $2}'); do Url=$(echo "${Assets}" | grep -E "/${Pkg}[^/]*\.${Ext}$" | head -1); [[ -n "${Url}" ]] && cp -f "${Url}" "packages/$(basename "${Url}")" && Third_Party_Packages+=" ${Pkg}" && echo "====>local repo: ${Pkg}" || echo "====>${Pkg} missing, skip"; done
+            mkdir -p packages; for Pkg in $(printf '%s\n' $THIRD_PARTY_LIST ${Third_Party_I18n} | awk '{print length($0), $0}' | sort -nr | awk '{print $2}'); do Url=$(echo "${Assets}" | grep -E "/${Pkg}[^/]*\.${Ext}$" | head -1); [[ -n "${Url}" ]] && cp -f "${Url}" "packages/$(basename "${Url}")" && Third_Party_Packages+=" ${Pkg}" && echo "====>local repo: ${Pkg}" || echo "====>${Pkg} missing, skip"; done
           }
           Dynamic_Custom() {
             echo "====>Dynamic Custom"
@@ -172,7 +218,7 @@ jobs:
 
           rm -rf "${Work_Dir}/out"; mkdir -p "${Work_Dir}/out"
           Dir="${Work_Dir}/.dir_${Key}"
-          [[ -s "${Dir}" ]] || ${Curl} "${RELEASES_URL}/${VERSION}/targets/${TARGET}" > "${Dir}" || exit 1
+          [[ -s "${Dir}" ]] || $CURL "${RELEASES_URL}/${VERSION}/targets/${TARGET}" > "${Dir}" || exit 1
           Imagebuilder=$(grep -oP 'href="\Kopenwrt-imagebuilder[^"]+\.tar\.zst' "${Dir}")
           [ -n "${Imagebuilder}" ] || { echo "====>[ERROR] no ImageBuilder for ${VERSION}/${TARGET}" >&2; exit 1; }
           echo "====>Start Build OpenWrt Image ${ID} (${VERSION} ${TARGET})"

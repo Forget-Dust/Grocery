@@ -43,9 +43,8 @@ jobs:
           else EP="$SCRIPT"; fi
           [ -f "$EP" ] || { echo "::error::脚本不存在: $EP"; exit 1; }
           chmod +x "$EP"
-          echo "entry=$EP" >> "$GITHUB_OUTPUT"
-          echo "tag=$(printf '%s' "$(basename "$EP" | sed 's/\.[^.]*$//')" | tr -c '[:alnum:]._-' '-')" >> "$GITHUB_OUTPUT"
-          echo "out=$(cd "$(dirname "$EP")" && pwd)/out" >> "$GITHUB_OUTPUT"
+          tag=$(printf '%s' "$(basename "$EP" | sed 's/\.[^.]*$//')" | tr -c '[:alnum:]._-' '-')
+          printf 'entry=%s\ntag=%s\nout=%s\n' "$EP" "$tag" "$(cd "$(dirname "$EP")" && pwd)/out" >> "$GITHUB_OUTPUT"
 
       - name: Build
         env:
